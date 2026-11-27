@@ -2,10 +2,12 @@ import math
 import random
 from collections import deque
 from dataclasses import dataclass
+from functools import lru_cache
 
 import pygame
 
 from forest_rules import THICKET, Landscape
+from load_image import load_image
 
 
 @dataclass
@@ -18,6 +20,14 @@ class Creature:
     focus: pygame.Vector2 | None = None
     attention: float = 0
     step_in: float = 0
+    trapped_until: float = 0
+    moving: bool = False
+
+
+@dataclass(frozen=True)
+class Snare:
+    position: tuple[float, float]
+    expires_at: float
 
 
 class Wildlife:
@@ -31,34 +41,27 @@ class Wildlife:
         self.lure = None
         self.lure_until = 0.0
         self.tracks = deque(maxlen=36)
+        self.snares = []
         self.sprites = {kind: self.make_sprites(kind) for kind in self.KINDS}
 
     @staticmethod
+    @lru_cache(maxsize=3)
     def make_sprites(kind):
-        sprites = []
-        shape = {"stalker": (44, 27), "scavenger": (35, 27), "keeper": (40, 39)}[kind]
-        for frame in range(8):
-            sprite = pygame.Surface((62, 60), pygame.SRCALPHA).convert_alpha()
-            shift = round(2 * math.sin(frame * math.tau / 8))
-            width, height = shape
-            x, y = (62 - width) // 2, 43 - height + shift
-            pygame.draw.ellipse(sprite, (7, 8, 12, 125), (7, 40, 50, 15))
-            pygame.draw.ellipse(sprite, (10, 13, 18, 242), (x, y, width, height))
-            pygame.draw.ellipse(sprite, (25, 30, 34, 220), (x + 4, y + 2, width - 10, height - 5))
-            for leg in range(4):
-                leg_x = x + 7 + leg * (width - 12) // 4
-                leg_y = 46 + round(3 * math.sin(frame * math.tau / 8 + leg * math.pi))
-                pygame.draw.line(sprite, (11, 14, 18, 245), (leg_x, 37 + shift), (leg_x + 3, leg_y), 4)
-            head_x = x + width - 15
-            pygame.draw.ellipse(sprite, (19, 23, 27, 246), (head_x, y + 6, 21, 19))
-            color = (111, 161, 169) if kind == "stalker" else (174, 130, 89) if kind == "scavenger" else (154, 164, 130)
-            pygame.draw.circle(sprite, color, (head_x + 15, y + 14), 2)
-            sprites.append((sprite, pygame.transform.flip(sprite, True, False)))
-        return sprites
+        sheet = load_image(f"image/wildlife/{kind}.png")
+        width, height = sheet.get_size()
+        stride = width // 4
+        frames = [sheet.subsurface((index * stride, 0, stride, height)) for index in range(4)]
+        return [(frame, pygame.transform.flip(frame, True, False)) for frame in frames]
 
     def cast(self, position, heading, elapsed):
         self.lure = position + heading * 225
         self.lure_until = elapsed + 5.4
+
+    def set_snare(self, position, elapsed):
+        if len(self.snares) >= 3 or any(position.distance_squared_to(snare.position) < 105 ** 2 for snare in self.snares):
+            return False
+        self.snares.append(Snare(tuple(position), elapsed + 85))
+        return True
 
     def spawn(self, player, landscape, center):
         kind = self.random.choice(self.KINDS)
@@ -78,19 +81,23 @@ class Wildlife:
 
     def update(self, dt, elapsed, player, landscape, center, heat, embers, *, moving, sprinting, crouched, burdened):
         self.grace = max(0, self.grace - dt)
+        self.snares[:] = [snare for snare in self.snares if elapsed < snare.expires_at]
         self.creatures[:] = [creature for creature in self.creatures if creature.position.distance_squared_to(player) < 1550 ** 2]
         if elapsed >= self.next_spawn:
             self.next_spawn = elapsed + self.random.uniform(13, 23)
             if len(self.creatures) < 3:
                 self.spawn(player, landscape, center)
         safe_radius = 115 + heat * 100
-        wards = [(center, safe_radius)]
+        wards = [(center, safe_radius)] if heat > 0 else []
         wards.extend((beacon.position, 130) for beacon in embers.beacons)
         if embers.holding(elapsed):
             wards.append((player, 69))
         contact = None
         for creature in self.creatures:
             creature.age += dt
+            creature.moving = False
+            if elapsed < creature.trapped_until:
+                continue
             creature.attention = max(0, creature.attention - dt)
             creature.step_in = max(0, creature.step_in - dt)
             position = creature.position
@@ -130,10 +137,19 @@ class Wildlife:
             offset = target - position
             if offset.length_squared() > 16:
                 creature.heading = offset.normalize()
+                creature.moving = True
                 creature.position += creature.heading * min(offset.length(), rate * min(dt, .1))
                 if creature.step_in == 0:
                     self.tracks.append((tuple(creature.position), elapsed))
                     creature.step_in = .32
+            snare = next((item for item in self.snares if creature.position.distance_squared_to(item.position) < 43 ** 2), None)
+            if snare is not None:
+                self.snares.remove(snare)
+                creature.trapped_until = elapsed + 3.8
+                creature.moving = False
+                creature.attention = 0
+                creature.focus = None
+                continue
             if ward is None and not self.grace and creature.position.distance_squared_to(player) < 45 ** 2:
                 if any(player.distance_squared_to(anchor) < radius ** 2 for anchor, radius in wards):
                     continue
@@ -154,11 +170,34 @@ class Wildlife:
             x, y = Landscape.screen_point(self.lure, area)
             offset = round((self.lure_until - elapsed) * 2)
             pygame.draw.circle(screen, (119, 102, 82), (x, y - max(0, offset - 6)), 2)
+        for snare in self.snares:
+            if area.collidepoint(snare.position):
+                x, y = Landscape.screen_point(snare.position, area)
+                for offset in (-6, 0, 6):
+                    pygame.draw.line(screen, (74, 57, 39), (x + offset - 7, y + 5), (x + offset + 6, y - 5), 2)
+
+    def draw_listening(self, screen, area, player, landscape, elapsed, charge):
+        if charge < .62:
+            return
+        cues = [
+            (creature.position, (127, 146, 148))
+            for creature in self.creatures if creature.age > .55
+        ]
+        cairn = landscape.nearby(player, "cairn", 330)
+        if cairn:
+            cues.append((cairn.position, (163, 142, 106)))
+        for position, color in cues:
+            if area.collidepoint(position) and player.distance_squared_to(position) < 410 ** 2:
+                x, y = Landscape.screen_point(position, area)
+                phase = (elapsed * 1.5) % 1
+                fade = 0.34 + .46 * (1 - phase)
+                pygame.draw.ellipse(screen, tuple(round(channel * fade) for channel in color),
+                                    (x - 7 - round(phase * 8), y - 3, 14 + round(phase * 16), 7), 1)
 
     def draw_creature(self, creature, screen, area):
         x, y = Landscape.screen_point(creature.position, area)
-        frame = int(creature.age * (10 if creature.attention else 5)) % 8
+        frame = int(creature.age * (11 if creature.attention else 7)) % 4 if creature.moving else 0
         sprite = self.sprites[creature.kind][frame][int(creature.heading.x < 0)]
         opacity = min(255, round(creature.age * 155))
         sprite.set_alpha(opacity)
-        screen.blit(sprite, (x - 31, y - 46), special_flags=pygame.BLEND_ALPHA_SDL2)
+        screen.blit(sprite, (x - sprite.get_width() // 2, y - 51), special_flags=pygame.BLEND_ALPHA_SDL2)

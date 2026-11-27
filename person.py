@@ -1,6 +1,6 @@
 import pygame
 
-from load_image import LOW_RES, RENDER_DIVISOR, load_image
+from load_image import LOW_RES, RENDER_DIVISOR, animation_frame
 
 
 class Person:
@@ -12,6 +12,7 @@ class Person:
     ACTION_PERIOD = 0.24
     SPRITE_PIXELS = tuple(dimension // RENDER_DIVISOR for dimension in SPRITE_SIZE)
     WALK_FRAMES = tuple(range(1, 50, 2))
+    ACTION_FRAMES = tuple(range(1, 11))
 
     def __init__(self, position):
         self.position = pygame.Vector2(position)
@@ -71,16 +72,19 @@ class Person:
         if self.action and self.cargo == "tree":
             index = min(9, int(self.action_time / self.ACTION_PERIOD * 10))
             frame = 10 - index if self.action == "take" else 1 + index
+            slot = frame - 1
             folder = "person_take-throw"
             filename = f"{folder}_{direction}{frame:04d}.png"
         else:
-            frame = self.WALK_FRAMES[int(self.walk_time / self.STRIDE_LENGTH * len(self.WALK_FRAMES))]
+            slot = int(self.walk_time / self.STRIDE_LENGTH * len(self.WALK_FRAMES))
+            frame = self.WALK_FRAMES[slot]
             folder = "person_with_tree" if self.carrying and self.cargo == "tree" else "person"
             file_direction = direction.replace(" ", "_")
             prefix = f"{folder}_{file_direction}" if folder == "person_with_tree" else file_direction
             filename = f"{prefix}{frame:04d}.png"
 
-        image = load_image(LOW_RES / folder / direction / filename, self.SPRITE_PIXELS)
+        source = LOW_RES / folder / direction / filename
+        image = animation_frame(folder, direction, slot, self.SPRITE_PIXELS, source)
         rect = self.rect
         screen.blit(image, ((rect.x - origin[0]) // RENDER_DIVISOR, (rect.y - origin[1]) // RENDER_DIVISOR))
         if self.cargo != "tree" and (self.carrying or self.action == "take" and self.action_time >= .12):

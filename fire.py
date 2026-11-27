@@ -1,6 +1,6 @@
 import pygame
 
-from load_image import LOW_RES, RENDER_DIVISOR, load_image
+from load_image import LOW_RES, RENDER_DIVISOR, animation_frame
 
 
 class Fire:
@@ -9,13 +9,19 @@ class Fire:
     CENTER = (990, 610)
     FUEL_RADIUS = 115
     SOLID_RADIUS = 55
+    FRAME_NUMBERS = (*range(18, 51), *range(61, 71))
 
     def __init__(self):
-        numbers = (*range(18, 51), *range(61, 71))
+        size = (self.RECT.w // RENDER_DIVISOR, self.RECT.h // RENDER_DIVISOR)
         self.frames = tuple(
-            load_image(LOW_RES / "fire" / f"fire{index:04d}.png", (self.RECT.w // RENDER_DIVISOR, self.RECT.h // RENDER_DIVISOR))
-            for index in numbers
+            animation_frame("fire", "all", slot, size, LOW_RES / "fire" / f"fire{index:04d}.png")
+            for slot, index in enumerate(self.FRAME_NUMBERS)
         )
+        self.cold = self.frames[0].copy()
+        self.cold.fill((36, 42, 52, 220), special_flags=pygame.BLEND_RGBA_MULT)
+        self.banked_frames = tuple(frame.copy() for frame in self.frames[::5])
+        for frame in self.banked_frames:
+            frame.fill((117, 104, 94, 242), special_flags=pygame.BLEND_RGBA_MULT)
         self.glows = []
         for level in range(1, 9):
             light = bytearray()
@@ -39,9 +45,15 @@ class Fire:
             offset = start - center or pygame.Vector2(0, 1)
         return center + offset.normalize() * self.SOLID_RADIUS
 
-    def draw(self, screen, elapsed, origin=(0, 0)):
+    def draw(self, screen, elapsed, origin=(0, 0), *, light=1, lit=True):
         frame = int(elapsed * 36) % len(self.frames)
-        screen.blit(self.frames[frame], ((self.RECT.x - origin[0]) // RENDER_DIVISOR, (self.RECT.y - origin[1]) // RENDER_DIVISOR))
+        if not lit:
+            image = self.cold
+        elif light < .31:
+            image = self.banked_frames[int(elapsed * 9) % len(self.banked_frames)]
+        else:
+            image = self.frames[frame]
+        screen.blit(image, ((self.RECT.x - origin[0]) // RENDER_DIVISOR, (self.RECT.y - origin[1]) // RENDER_DIVISOR))
 
     def draw_glow(self, screen, origin, heat_fraction):
         level = min(8, round(heat_fraction * 8))

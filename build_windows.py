@@ -7,39 +7,53 @@ import tempfile
 from pathlib import Path
 
 from audio import prepare_audio
-from load_image import RENDER_DIVISOR, ROOT
+from fire import Fire
+from load_image import ATLAS_PAGE_SIZE, ATLAS_PATH, ROOT
 from map_generate import STAMP_PIXELS
 from person import Person
 
 
-def prepare_assets(destination):
+def create_pages(destination, frames, size):
+    import pygame
+
+    destination.mkdir(parents=True, exist_ok=True)
+    width, height = size
+    for start in range(0, len(frames), ATLAS_PAGE_SIZE):
+        batch = frames[start:start + ATLAS_PAGE_SIZE]
+        page = pygame.Surface((width * len(batch), height), pygame.SRCALPHA).convert_alpha()
+        for index, path in enumerate(batch):
+            image = pygame.image.load(path).convert_alpha()
+            scaled = pygame.transform.scale(image, size)
+            page.blit(scaled, (width * index, 0), special_flags=pygame.BLEND_RGBA_ADD)
+        pygame.image.save(page, destination / f"{start // ATLAS_PAGE_SIZE}.png")
+
+
+def prepare_assets(destination, atlases):
     os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
     import pygame
 
     pygame.display.init()
     pygame.display.set_mode((1, 1))
-    sprite_size = (400 // RENDER_DIVISOR,) * 2
-    sizes = {
-        "fire": sprite_size,
-        "new_ground": (STAMP_PIXELS,) * 2,
-        "person": sprite_size,
-        "person_take-throw": sprite_size,
-        "person_with_tree": sprite_size,
-    }
+    source = ROOT / "image" / "low_settings"
+    ground = destination / "new_ground"
+    ground.mkdir(parents=True, exist_ok=True)
     try:
-        for group, size in sizes.items():
-            source = ROOT / "image" / "low_settings" / group
-            target = destination / group
-            for path in source.rglob("*.png"):
-                frame = path.stem[-4:]
-                if group in ("person", "person_with_tree") and frame.isdigit() and int(frame) not in Person.WALK_FRAMES:
+        for path in (source / "new_ground").glob("*.png"):
+            tile = pygame.image.load(path).convert()
+            pygame.image.save(pygame.transform.scale(tile, (STAMP_PIXELS, STAMP_PIXELS)), ground / path.name)
+        for group in ("person", "person_take-throw", "person_with_tree"):
+            for folder in sorted((source / group).iterdir()):
+                if not folder.is_dir():
                     continue
-                output = target / path.relative_to(source)
-                output.parent.mkdir(parents=True, exist_ok=True)
-                image = pygame.image.load(path)
-                image = image.convert() if group == "new_ground" else image.convert_alpha()
-                pygame.image.save(pygame.transform.scale(image, size), output)
-        shutil.copytree(ROOT / "image" / "low_settings" / "tree", destination / "tree")
+                action = group == "person_take-throw"
+                numbers = Person.ACTION_FRAMES if action else Person.WALK_FRAMES
+                direction = folder.name.replace(" ", "_")
+                prefix = direction if group == "person" else f"{group}_{direction}"
+                paths = [folder / f"{prefix}{frame:04d}.png" for frame in numbers]
+                create_pages(atlases / group / folder.name, paths, Person.SPRITE_PIXELS)
+        frames = [source / "fire" / f"fire{frame:04d}.png" for frame in Fire.FRAME_NUMBERS]
+        create_pages(atlases / "fire" / "all", frames, Person.SPRITE_PIXELS)
+        shutil.copytree(source / "tree", destination / "tree")
     finally:
         pygame.display.quit()
 
@@ -56,7 +70,8 @@ def main():
     with tempfile.TemporaryDirectory(prefix="last-campfire-build-") as directory:
         working = Path(directory)
         assets = working / "low_settings"
-        prepare_assets(assets)
+        atlases = working / "animation_atlases"
+        prepare_assets(assets, atlases)
         os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
         import pygame
 
@@ -70,6 +85,8 @@ def main():
             pygame.mixer.quit()
         extras = {
             assets: "image/low_settings",
+            atlases: ATLAS_PATH.as_posix(),
+            ROOT / "image" / "wildlife": "image/wildlife",
             ROOT / "image" / "axeman.png": "image",
             ROOT / "other" / "fonts": "other/fonts",
             audio: "other/sounds",

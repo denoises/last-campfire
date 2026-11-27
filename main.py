@@ -1,3 +1,5 @@
+import math
+import random
 import sqlite3
 
 import pygame
@@ -21,20 +23,16 @@ class Round:
     HEAT_LOSS = 30
     FUEL_HEAT = 150
 
-    def __init__(self, board, fire):
-        self.board = board
+    def __init__(self, fire):
+        seed = random.getrandbits(64)
+        self.board = Board(seed)
         self.fire = fire
-        self.forest = Forest()
+        self.forest = Forest(seed)
         self.player = Person((1005, 735))
+        self.camera = self.player.position.copy()
         self.heat = self.MAX_HEAT
         self.elapsed = 0.0
         self.pending_tree = None
-        self.scenery = board.surface.copy()
-        self.rebuild_scenery()
-
-    def rebuild_scenery(self):
-        self.scenery.blit(self.board.surface, (0, 0))
-        self.scenery.blits(((tree.image, tree.rect) for tree in self.forest.trees), doreturn=False)
 
     def interact(self):
         if self.player.action:
@@ -57,53 +55,28 @@ class Round:
         dt = min(dt, self.heat / self.HEAT_LOSS)
         self.elapsed += dt
         self.heat = max(0.0, self.heat - dt * self.HEAT_LOSS)
-        self.player.update(dt, movement, self.forest.BOUNDS)
+        self.player.update(dt, movement, self.fire)
+        self.camera += (self.player.position - self.camera) * (1 - math.exp(-dt * 7))
         if self.pending_tree is not None and self.player.carrying:
-            self.forest.trees.remove(self.pending_tree)
+            self.forest.remove(self.pending_tree)
             self.pending_tree = None
-            self.rebuild_scenery()
-
-    def interaction_target(self):
-        if self.player.action:
-            return None
-        if self.player.carrying:
-            return self.fire.CENTER if self.fire.can_refuel(self.player.position) else None
-        tree = self.forest.nearby_tree(self.player.position)
-        return tree.base if tree is not None else None
 
     def draw(self, screen):
-        screen.blit(self.scenery, (0, 0))
-        player_rect = self.player.rect
-        player_layer = (self.player.position.y, self.player.draw)
-        fire_layer = (self.fire.CENTER[1], self.draw_fire)
-        if player_rect.colliderect(self.fire.RECT):
-            layers = sorted((player_layer, fire_layer), key=lambda layer: layer[0])
-            self.draw_layers(screen, player_rect.union(self.fire.RECT), layers)
-        else:
-            self.draw_layers(screen, player_rect, (player_layer,))
-            self.draw_layers(screen, self.fire.RECT, (fire_layer,))
-        target = self.interaction_target()
-        if target is not None:
-            marker = pygame.Rect(0, 0, 48, 22)
-            marker.center = target
-            pygame.draw.ellipse(screen, (34, 24, 20), marker.inflate(6, 6), 4)
-            pygame.draw.ellipse(screen, (255, 190, 108), marker, 3)
-
-    def draw_fire(self, screen):
-        self.fire.draw(screen, self.elapsed)
-
-    def draw_layers(self, screen, area, layers):
-        # Restore depth only where moving sprites overlap the cached forest.
-        trees = [tree for tree in self.forest.trees if tree.rect.colliderect(area)]
-        screen.set_clip(area)
-        screen.blit(self.board.surface, (0, 0))
-        for depth, draw in layers:
-            back = [(tree.image, tree.rect) for tree in trees if tree.base[1] <= depth]
-            screen.blits(back, doreturn=False)
-            draw(screen)
-            trees = [tree for tree in trees if tree.base[1] > depth]
-        screen.blits(((tree.image, tree.rect) for tree in trees), doreturn=False)
-        screen.set_clip(None)
+        area = screen.get_rect()
+        area.center = (round(self.camera.x), round(self.camera.y))
+        origin = area.topleft
+        self.board.draw(screen, area)
+        if self.fire.RECT.colliderect(area):
+            self.fire.draw(screen, self.elapsed, origin)
+        trees = sorted(self.forest.trees_in(area, canopy=True), key=lambda tree: tree.base[1])
+        foreground = []
+        background = []
+        for tree in trees:
+            layers = foreground if tree.base[1] > self.player.position.y else background
+            layers.append((tree.image, tree.rect.move(-area.x, -area.y)))
+        screen.blits(background, doreturn=False)
+        self.player.draw(screen, origin)
+        screen.blits(foreground, doreturn=False)
 
 
 class Game:
@@ -119,15 +92,21 @@ class Game:
         self.small = game_font(30)
         self.final = Final()
         self.scores = Scores()
-        self.board = Board()
         self.fire = Fire()
         self.light = Light()
-        self.round = Round(self.board, self.fire)
-        self.round.draw(self.screen)
-        self.menu = Menu(self.screen.copy())
+        self.round = Round(self.fire)
+        self.menu = Menu()
         self.first_round = True
         self.action_sound = load_sound("take-throw.mp3")
         self.end_sound = load_sound("gg.mp3")
+        if pygame.mixer.get_init():
+            pygame.mixer.set_reserved(2)
+            self.action_channel = pygame.mixer.Channel(0)
+            self.end_channel = pygame.mixer.Channel(1)
+            self.action_channel.set_volume(0.65)
+            self.end_channel.set_volume(0.75)
+        else:
+            self.action_channel = self.end_channel = None
         self.state = "menu"
         self.dirty = True
         try:
@@ -147,20 +126,32 @@ class Game:
     def change_state(self, state):
         self.state = state
         self.dirty = True
+        if self.action_channel and state != "playing":
+            self.action_channel.stop()
+        if self.end_channel and state != "final":
+            self.end_channel.stop()
+        if pygame.mixer.get_init():
+            if state == "paused":
+                pygame.mixer.music.pause()
+            else:
+                pygame.mixer.music.unpause()
+            pygame.mixer.music.set_volume(0.22 if state == "final" else 0.45)
         if state == "menu":
             pygame.key.start_text_input()
         else:
             pygame.key.stop_text_input()
 
     def start_round(self):
+        if self.action_channel:
+            self.action_channel.stop()
         if not self.first_round:
-            self.round = Round(self.board, self.fire)
+            self.round = Round(self.fire)
         self.first_round = False
         self.change_state("playing")
 
     def finish_round(self):
-        if self.end_sound:
-            self.end_sound.play()
+        if self.end_channel and self.end_sound:
+            self.end_channel.play(self.end_sound)
         self.save_failed = False
         try:
             self.results = self.scores.record(self.nickname.strip() or DEFAULT_NICKNAME, self.round.elapsed)
@@ -200,8 +191,8 @@ class Game:
             elif self.state == "paused":
                 self.change_state("playing")
         elif event.key == pygame.K_SPACE and self.state == "playing":
-            if self.round.interact() and self.action_sound:
-                self.action_sound.play()
+            if self.round.interact() and self.action_channel and self.action_sound:
+                self.action_channel.play(self.action_sound)
 
     def update(self, dt):
         keys = pygame.key.get_pressed()
@@ -215,24 +206,9 @@ class Game:
 
     def draw_round(self):
         self.round.draw(self.screen)
-        self.light.draw(self.screen, self.round.heat)
-        pygame.draw.rect(self.screen, (32, 23, 19), (30, 29, 364, 112), border_radius=10)
-        heat = self.round.heat / Round.MAX_HEAT
-        draw_text(self.screen, self.font, f"Огонь  {heat:.0%}", (50, 43))
-        pygame.draw.rect(self.screen, (91, 58, 40), (50, 99, 322, 17), border_radius=5)
-        if round(322 * heat) > 0:
-            pygame.draw.rect(self.screen, (250, 145, 68), (50, 99, round(322 * heat), 17), border_radius=5)
-        pygame.draw.rect(self.screen, (32, 23, 19), (1690, 29, 200, 57), border_radius=10)
-        draw_text(self.screen, self.font, format_time(self.round.elapsed), (1790, 42), center=True)
-
-        player = self.round.player
-        if player.action is None:
-            if player.carrying:
-                hint = "Пробел: подбросить в огонь" if self.fire.can_refuel(player.position) else "Отнеси ёлку к костру"
-            else:
-                hint = "Пробел: взять ёлку" if self.round.forest.nearby_tree(player.position) else "Подойди к ближайшей ёлке"
-            pygame.draw.rect(self.screen, (32, 23, 19), (650, 992, 620, 48), border_radius=10)
-            draw_text(self.screen, self.small, hint, (960, 1004), center=True)
+        self.light.draw(self.screen, self.round.heat / Round.MAX_HEAT)
+        pygame.draw.rect(self.screen, (32, 23, 19), (1690, 29, 200, 64), border_radius=10)
+        draw_text(self.screen, self.font, format_time(self.round.elapsed), (1790, 35), center=True)
 
         if self.state == "paused":
             pygame.draw.rect(self.screen, (32, 23, 19), (640, 424, 640, 210), border_radius=16)
@@ -281,6 +257,7 @@ class Game:
 
 
 def main():
+    pygame.mixer.pre_init(44100, -16, 2, 1024)
     pygame.init()
     try:
         Game().run()

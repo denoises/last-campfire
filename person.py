@@ -7,7 +7,7 @@ class Person:
     SPEED = 300
     SPRITE_SIZE = (400, 400)
     SPRITE_ANCHOR = (205, 235)
-    WALK_PERIOD = 0.7
+    STRIDE_LENGTH = 190
     ACTION_PERIOD = 0.24
 
     def __init__(self, position):
@@ -18,13 +18,17 @@ class Person:
         self.action = None
         self.action_time = 0.0
 
-    def face(self, offset):
-        if abs(offset.x) >= abs(offset.y):
-            self.direction = "right" if offset.x > 0 else "left"
+    def face(self, offset, *, diagonal=True):
+        horizontal = "right" if offset.x > 0 else "left"
+        vertical = "down" if offset.y > 0 else "up"
+        if diagonal and offset.x and offset.y:
+            self.direction = f"{horizontal} {vertical}"
+        elif abs(offset.x) >= abs(offset.y):
+            self.direction = horizontal
         else:
-            self.direction = "down" if offset.y > 0 else "up"
+            self.direction = vertical
 
-    def update(self, dt, movement, bounds):
+    def update(self, dt, movement, fire):
         if self.action:
             self.action_time += dt
             if self.action_time >= self.ACTION_PERIOD:
@@ -37,16 +41,18 @@ class Person:
             return
 
         self.face(movement)
-        old_position = self.position.copy()
-        self.position += movement.normalize() * self.SPEED * dt
-        self.position.x = max(bounds.left, min(self.position.x, bounds.right))
-        self.position.y = max(bounds.top, min(self.position.y, bounds.bottom))
-        self.walk_time = (self.walk_time + dt) % self.WALK_PERIOD if self.position != old_position else 0.0
+        start = self.position
+        proposed = start + movement.normalize() * self.SPEED * min(dt, 0.10)
+        self.position = fire.keep_clear(start, proposed)
+        distance = self.position.distance_to(start)
+        self.walk_time = (self.walk_time + distance) % self.STRIDE_LENGTH if distance else 0.0
 
     def start_action(self, action, target):
         offset = target - self.position
         if offset:
-            self.face(offset)
+            self.face(offset, diagonal=False)
+        elif " " in self.direction:
+            self.direction = self.direction.split()[-1]
         self.action = action
         self.action_time = 0.0
 
@@ -54,7 +60,7 @@ class Person:
     def rect(self):
         return pygame.Rect(self.position - self.SPRITE_ANCHOR, self.SPRITE_SIZE)
 
-    def draw(self, screen):
+    def draw(self, screen, origin=(0, 0)):
         direction = self.direction
         # Repeatable animation timing is independent of the display frame rate.
         if self.action:
@@ -63,10 +69,11 @@ class Person:
             folder = "person_take-throw"
             filename = f"{folder}_{direction}{frame:04d}.png"
         else:
-            frame = 1 + int(self.walk_time / self.WALK_PERIOD * 50)
+            frame = 1 + int(self.walk_time / self.STRIDE_LENGTH * 50)
             folder = "person_with_tree" if self.carrying else "person"
-            prefix = f"{folder}_{direction}" if self.carrying else direction
+            file_direction = direction.replace(" ", "_")
+            prefix = f"{folder}_{file_direction}" if self.carrying else file_direction
             filename = f"{prefix}{frame:04d}.png"
 
         image = load_image(LOW_RES / folder / direction / filename, self.SPRITE_SIZE)
-        screen.blit(image, self.rect)
+        screen.blit(image, self.rect.move(-origin[0], -origin[1]))

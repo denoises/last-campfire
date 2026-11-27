@@ -2,12 +2,11 @@ import math
 import random
 from collections import deque
 from dataclasses import dataclass
-from functools import lru_cache
 
 import pygame
 
 from fire import Fire
-from load_image import RENDER_DIVISOR
+from load_image import RENDER_DIVISOR, cache_owner_method
 
 
 @dataclass(frozen=True)
@@ -40,7 +39,7 @@ class Landscape:
     def __init__(self, seed):
         self.seed = seed
         self.phase = random.Random(seed).uniform(-math.pi, math.pi)
-        self.find_cell = lru_cache(maxsize=96)(self.make_find_cell)
+        self.find_cell = cache_owner_method(self.make_find_cell, 96)
         self.collected = set()
         self.activated = set()
         self.echoes = deque(maxlen=3)

@@ -6,12 +6,14 @@ import pygame
 
 from fire import Fire
 from forest_rules import BOG, STONES, THICKET, TRAIL
-from load_image import LOW_RES, RENDER_DIVISOR, load_image
+from load_image import LOW_RES, RENDER_DIVISOR, cache_owner_method, load_image
 
 
 TILE_SIZE = 150
 CHUNK_SIZE = 600
 TILE_PIXELS = TILE_SIZE // RENDER_DIVISOR
+STAMP_PIXELS = TILE_PIXELS * 2
+TREE_DENSITY = {TRAIL: 0.06, THICKET: 0.7, BOG: 0.2, STONES: 0.05}
 CHUNK_PIXELS = CHUNK_SIZE // RENDER_DIVISOR
 
 
@@ -25,58 +27,80 @@ class Board:
     def __init__(self, seed, landscape):
         self.seed = seed
         self.landscape = landscape
-        self.chunk = lru_cache(maxsize=40)(self.make_chunk)
+        self.chunk = cache_owner_method(self.make_chunk, 40)
+        self.base, self.details, self.terrain_details, self.stone, self.ripple = self.make_textures()
+
+    @staticmethod
+    @lru_cache(maxsize=1)
+    def make_textures():
         tiles = [
-            load_image(LOW_RES / "new_ground" / f"ground{i:04d}.png", (TILE_PIXELS, TILE_PIXELS), alpha=False)
+            load_image(LOW_RES / "new_ground" / f"ground{i:04d}.png", (STAMP_PIXELS, STAMP_PIXELS), alpha=False)
             for i in range(10)
         ]
-        soil = tiles[5]
-        self.base = {
+        soil = pygame.transform.scale(tiles[5], (TILE_PIXELS, TILE_PIXELS))
+        base = {
             (x, y): pygame.transform.flip(soil, x, y)
             for y in (False, True) for x in (False, True)
         }
-        # Fade each variant into the mirrored soil at the tile edges.
+        # Stagger overlapping patches in world space so there is no repeating tile edge.
         mask = bytearray()
-        for y in range(TILE_PIXELS):
-            for x in range(TILE_PIXELS):
-                edge = min(x, y, TILE_PIXELS - x - 1, TILE_PIXELS - y - 1)
-                fade = min(1, edge / 14)
+        for y in range(STAMP_PIXELS):
+            for x in range(STAMP_PIXELS):
+                distance = ((x / (STAMP_PIXELS - 1) * 2 - 1) ** 2 + (y / (STAMP_PIXELS - 1) * 2 - 1) ** 2) ** 0.5
+                fade = max(0, min(1, (1 - distance) / 0.53))
                 mask.extend((255, 255, 255, round(255 * fade * fade * (3 - 2 * fade))))
-        opacity = pygame.image.frombytes(bytes(mask), (TILE_PIXELS, TILE_PIXELS), "RGBA")
-        self.details = [tile.convert_alpha() for tile in tiles]
-        for tile in self.details:
+        opacity = pygame.image.frombytes(bytes(mask), (STAMP_PIXELS, STAMP_PIXELS), "RGBA")
+        details = [tile.convert_alpha() for tile in tiles]
+        for tile in details:
             tile.blit(opacity, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
-        self.terrain_details = {}
-        for terrain, color in ((BOG, (95, 123, 137)), (STONES, (160, 174, 164)),
-                               (TRAIL, (226, 193, 151)), (THICKET, (149, 165, 121))):
-            surfaces = [tile.copy() for tile in self.details]
+        terrain_details = {}
+        for terrain, color in ((BOG, (111, 151, 158)), (STONES, (171, 176, 156)),
+                               (TRAIL, (232, 194, 145)), (THICKET, (157, 180, 127))):
+            surfaces = [tile.copy() for tile in details]
             for tile in surfaces:
-                if terrain == TRAIL or terrain == STONES:
-                    tile.fill((19, 14, 8), special_flags=pygame.BLEND_RGB_ADD)
+                if terrain in (TRAIL, STONES):
+                    tile.fill((21, 18, 12), special_flags=pygame.BLEND_RGB_ADD)
                 tile.fill(color, special_flags=pygame.BLEND_RGB_MULT)
-            self.terrain_details[terrain] = surfaces
+            terrain_details[terrain] = surfaces
+        stone = pygame.Surface((24, 17), pygame.SRCALPHA).convert_alpha()
+        pygame.draw.ellipse(stone, (38, 42, 42), (0, 3, 24, 12))
+        pygame.draw.ellipse(stone, (87, 91, 81), (1, 1, 20, 11))
+        ripple = pygame.Surface((24, 10), pygame.SRCALPHA).convert_alpha()
+        pygame.draw.arc(ripple, (53, 71, 68, 190), (1, 1, 22, 8), 0.25, 2.9)
+        return base, details, terrain_details, stone, ripple
 
     def make_chunk(self, cx, cy):
-        rng = random.Random(hash((self.seed, cx, cy)))
-        surface = pygame.Surface((CHUNK_PIXELS, CHUNK_PIXELS)).convert()
-        for y in range(0, CHUNK_PIXELS, TILE_PIXELS):
-            for x in range(0, CHUNK_PIXELS, TILE_PIXELS):
-                surface.blit(self.base[(bool(x // TILE_PIXELS % 2), bool(y // TILE_PIXELS % 2))], (x, y))
-                center = (cx * CHUNK_SIZE + x * RENDER_DIVISOR + TILE_SIZE // 2,
-                          cy * CHUNK_SIZE + y * RENDER_DIVISOR + TILE_SIZE // 2)
-                terrain = self.landscape.terrain(center)
+        return self.make_region(pygame.Rect(cx * CHUNK_PIXELS, cy * CHUNK_PIXELS, CHUNK_PIXELS, CHUNK_PIXELS))
+
+    def make_region(self, area):
+        surface = pygame.Surface(area.size).convert()
+        for y in range(area.top // TILE_PIXELS, (area.bottom - 1) // TILE_PIXELS + 1):
+            for x in range(area.left // TILE_PIXELS, (area.right - 1) // TILE_PIXELS + 1):
+                surface.blit(self.base[(bool(x % 2), bool(y % 2))],
+                             (x * TILE_PIXELS - area.x, y * TILE_PIXELS - area.y))
+        spacing = TILE_PIXELS - 12
+        radius = STAMP_PIXELS // 2
+        margin = radius + 22
+        for y in range((area.top - margin) // spacing, (area.bottom + margin) // spacing + 1):
+            for x in range((area.left - margin) // spacing, (area.right + margin) // spacing + 1):
+                rng = random.Random(hash((self.seed, x, y)))
+                px = x * spacing + rng.randint(-21, 21)
+                py = y * spacing + rng.randint(-21, 21)
+                terrain = self.landscape.terrain((px * RENDER_DIVISOR, py * RENDER_DIVISOR))
                 tiles = self.terrain_details.get(terrain, self.details)
-                surface.blit(rng.choice(tiles), (x, y))
-        for y in range(16, CHUNK_PIXELS - 15, 32):
-            for x in range(16, CHUNK_PIXELS - 15, 32):
-                world = (cx * CHUNK_SIZE + x * RENDER_DIVISOR,
-                         cy * CHUNK_SIZE + y * RENDER_DIVISOR)
-                terrain = self.landscape.terrain(world)
+                surface.blit(rng.choice(tiles), (px - radius - area.x, py - radius - area.y))
+        spacing = 32
+        for y in range((area.top - 20) // spacing, (area.bottom + 20) // spacing + 1):
+            for x in range((area.left - 20) // spacing, (area.right + 20) // spacing + 1):
+                seed = hash((self.seed, x, y, 81))
+                px = x * spacing + seed % 13 - 6
+                py = y * spacing + (seed // 13) % 13 - 6
+                terrain = self.landscape.terrain((px * RENDER_DIVISOR, py * RENDER_DIVISOR))
+                sx, sy = px - area.x, py - area.y
                 if terrain == STONES:
-                    pygame.draw.ellipse(surface, (38, 42, 42), (x - 11, y - 5, 24, 12))
-                    pygame.draw.ellipse(surface, (87, 91, 81), (x - 10, y - 7, 20, 11))
-                elif terrain == BOG and rng.random() < 0.32:
-                    pygame.draw.arc(surface, (53, 71, 68), (x - 11, y - 4, 22, 8), 0.25, 2.9)
+                    surface.blit(self.stone, (sx - 11, sy - 8))
+                elif terrain == BOG and seed % 5 < 2:
+                    surface.blit(self.ripple, (sx - 12, sy - 5))
         return surface
 
     def draw(self, screen, area):
@@ -103,14 +127,20 @@ class Forest:
     def __init__(self, seed, landscape):
         self.seed = seed
         self.landscape = landscape
-        self.chunk = lru_cache(maxsize=48)(self.make_chunk)
+        self.chunk = cache_owner_method(self.make_chunk, 48)
         self.removed = set()
-        self.variants = []
+        self.variants = self.make_variants()
+
+    @staticmethod
+    @lru_cache(maxsize=1)
+    def make_variants():
+        variants = []
         for i in range(1, 11):
             for width, fuel in ((210, 140), (235, 180), (260, 225)):
                 image = load_image(LOW_RES / "tree" / f"el{i:04d}.png", (width // RENDER_DIVISOR, round(width * 1.3) // RENDER_DIVISOR))
                 visible = image.get_bounding_rect(min_alpha=30)
-                self.variants.append((image, visible.centerx * RENDER_DIVISOR, visible.bottom * RENDER_DIVISOR, fuel))
+                variants.append((image, visible.centerx * RENDER_DIVISOR, visible.bottom * RENDER_DIVISOR, fuel))
+        return variants
 
     def make_chunk(self, cx, cy):
         rng = random.Random(hash((self.seed, cx, cy, 1)))
@@ -120,7 +150,7 @@ class Forest:
             for x in range(0, CHUNK_SIZE, 100):
                 base = (cx * CHUNK_SIZE + x + rng.randint(24, 76), cy * CHUNK_SIZE + y + rng.randint(24, 76))
                 terrain = self.landscape.terrain(base)
-                density = {TRAIL: 0.06, THICKET: 0.7, BOG: 0.2, STONES: 0.05}.get(terrain, 0.35)
+                density = TREE_DENSITY.get(terrain, 0.35)
                 if rng.random() > density:
                     continue
                 fire_x, fire_y = Fire.CENTER

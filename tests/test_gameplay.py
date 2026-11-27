@@ -36,13 +36,16 @@ class GameplayTests(unittest.TestCase):
 
     def test_adjacent_chunks_join_and_cache_is_bounded(self):
         board = self.round.board
-        for index in range(-22, 22):
-            left = board.chunk(index, 0)
-            right = board.chunk(index + 1, 0)
-            lower = board.chunk(index, 1)
-            for offset in range(CHUNK_PIXELS):
-                self.assertEqual(left.get_at((CHUNK_PIXELS - 1, offset)), right.get_at((0, offset)))
-                self.assertEqual(left.get_at((offset, CHUNK_PIXELS - 1)), lower.get_at((offset, 0)))
+        for x, y in ((-3, -2), (-1, 0), (0, 0), (7, 3)):
+            area = pygame.Rect(x * CHUNK_PIXELS, y * CHUNK_PIXELS, 2 * CHUNK_PIXELS, 2 * CHUNK_PIXELS)
+            combined = board.make_region(area)
+            for dx in range(2):
+                for dy in range(2):
+                    assembled = combined.subsurface((dx * CHUNK_PIXELS, dy * CHUNK_PIXELS, CHUNK_PIXELS, CHUNK_PIXELS))
+                    self.assertEqual(pygame.image.tobytes(board.chunk(x + dx, y + dy), "RGB"),
+                                     pygame.image.tobytes(assembled, "RGB"))
+        for x in range(45):
+            board.chunk(x, 0)
         self.assertLessEqual(board.chunk.cache_info().currsize, 40)
 
     def test_diagonal_assets_camera_and_campfire_collision(self):

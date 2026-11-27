@@ -41,6 +41,7 @@ class Round:
         self.soaked = 0.0
         self.stamina = 1.0
         self.exhausted = False
+        self.footstep = None
         self.stones = 0
         self.embers = Embers()
         self.wind = Wind(seed)
@@ -61,6 +62,7 @@ class Round:
             lit = self.embers.holding(self.elapsed) or self.embers.warms(cairn.position, self.elapsed)
             if lit and not self.player.carrying and cairn not in self.landscape.activated:
                 self.pending_find = cairn
+                self.player.cargo = "cache"
                 self.player.start_action("take", pygame.Vector2(cairn.position))
                 return True
             return echoed
@@ -130,9 +132,11 @@ class Round:
             position = self.player.position
             if branch and (tree is None or position.distance_squared_to(branch.position) < position.distance_squared_to(tree.base)):
                 self.pending_find = branch
+                self.player.cargo = "branch"
                 target = branch.position
             elif tree is not None:
                 self.pending_tree = tree
+                self.player.cargo = "tree"
                 target = tree.base
             else:
                 return False
@@ -154,13 +158,14 @@ class Round:
         pace = terrain.speed * (0.88 if self.soaked else 1) * (0.58 if crouch else 1)
         self.player.update(dt, movement, self.fire, sprinting, pace)
         moved = self.player.position != before
-        if moved:
-            self.landscape.step(self.player.position, tuple(movement.normalize()), self.elapsed, quiet=crouch)
+        self.footstep = None
+        if moved and self.landscape.step(self.player.position, tuple(movement.normalize()), self.elapsed, quiet=crouch):
+            self.footstep = .10 if crouch else .44 if sprinting else .26
         stamina_change = -0.38 if sprinting and moved else 0.19 * terrain.recovery
         self.stamina = max(0, min(1, self.stamina + dt * stamina_change))
         if self.stamina == 0:
             self.exhausted = True
-        elif self.stamina >= 0.35:
+        elif self.stamina >= 0.35 and not sprint:
             self.exhausted = False
         self.camera += (self.player.position - self.camera) * (1 - math.exp(-dt * 7))
         self.embers.update(self.elapsed)

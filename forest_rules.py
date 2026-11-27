@@ -143,9 +143,10 @@ class Landscape:
     def step(self, position, direction, elapsed, *, quiet=False):
         spacing = 65 if quiet else 47
         if self.track_position is not None and position.distance_squared_to(self.track_position) < spacing ** 2:
-            return
+            return False
         self.track_position = position.copy()
         self.tracks.append((tuple(position), direction, elapsed, quiet))
+        return True
 
     def draw(self, screen, area, elapsed):
         for position, direction, time, quiet in self.tracks:

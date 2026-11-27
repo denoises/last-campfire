@@ -12,16 +12,18 @@ SEGMENTS = {
     "fire_loop": ("fire.mp3", 22.0, 34.0, 0.55),
     "pickup": ("take-throw.mp3", 0.13, 0.54, 0.0),
     "throw": ("take-throw.mp3", 0.81, 1.37, 0.0),
+    "step": ("walk.mp3", 0.68, 0.81, 0.0),
 }
 
 
 def create_segment(filename, start, end, blend):
     samplerate, _, channels = pygame.mixer.get_init()
     original = pygame.mixer.Sound(SOUNDS / filename)
-    samples = array("h", original.get_raw())
     first = round(start * samplerate) * channels
     last = round(end * samplerate) * channels
-    segment = samples[first:last]
+    segment = array("h", original.get_raw()[first * 2:last * 2])
+    if filename == "walk.mp3":
+        segment = array("h", (max(-32768, min(32767, sample * 6)) for sample in segment))
     if blend:
         frames = round(blend * samplerate)
         count = frames * channels

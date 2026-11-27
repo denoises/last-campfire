@@ -10,11 +10,14 @@ class Person:
     SPRITE_ANCHOR = (205, 235)
     STRIDE_LENGTH = 190
     ACTION_PERIOD = 0.24
+    SPRITE_PIXELS = tuple(dimension // RENDER_DIVISOR for dimension in SPRITE_SIZE)
+    WALK_FRAMES = tuple(range(1, 50, 2))
 
     def __init__(self, position):
         self.position = pygame.Vector2(position)
         self.direction = "down"
         self.carrying = False
+        self.cargo = "tree"
         self.walk_time = 0.0
         self.action = None
         self.action_time = 0.0
@@ -65,18 +68,32 @@ class Person:
     def draw(self, screen, origin=(0, 0)):
         direction = self.direction
         # Repeatable animation timing is independent of the display frame rate.
-        if self.action:
+        if self.action and self.cargo == "tree":
             index = min(9, int(self.action_time / self.ACTION_PERIOD * 10))
             frame = 10 - index if self.action == "take" else 1 + index
             folder = "person_take-throw"
             filename = f"{folder}_{direction}{frame:04d}.png"
         else:
-            frame = 1 + int(self.walk_time / self.STRIDE_LENGTH * 50)
-            folder = "person_with_tree" if self.carrying else "person"
+            frame = self.WALK_FRAMES[int(self.walk_time / self.STRIDE_LENGTH * len(self.WALK_FRAMES))]
+            folder = "person_with_tree" if self.carrying and self.cargo == "tree" else "person"
             file_direction = direction.replace(" ", "_")
-            prefix = f"{folder}_{file_direction}" if self.carrying else file_direction
+            prefix = f"{folder}_{file_direction}" if folder == "person_with_tree" else file_direction
             filename = f"{prefix}{frame:04d}.png"
 
-        size = tuple(dimension // RENDER_DIVISOR for dimension in self.SPRITE_SIZE)
-        image = load_image(LOW_RES / folder / direction / filename, size)
-        screen.blit(image, ((self.rect.x - origin[0]) // RENDER_DIVISOR, (self.rect.y - origin[1]) // RENDER_DIVISOR))
+        image = load_image(LOW_RES / folder / direction / filename, self.SPRITE_PIXELS)
+        rect = self.rect
+        screen.blit(image, ((rect.x - origin[0]) // RENDER_DIVISOR, (rect.y - origin[1]) // RENDER_DIVISOR))
+        if self.cargo != "tree" and (self.carrying or self.action == "take" and self.action_time >= .12):
+            if self.action != "throw" or self.action_time < .12:
+                self.draw_bundle(screen, origin)
+
+    def draw_bundle(self, screen, origin):
+        side = -1 if "left" in self.direction else 1
+        lift = 62 if "up" in self.direction else 55
+        x = round((self.position.x - origin[0]) / RENDER_DIVISOR) + 13 * side
+        y = round((self.position.y - origin[1] - lift) / RENDER_DIVISOR)
+        for height in (-3, 2) if self.cargo == "cache" else (0,):
+            top = (x + 10 * side, y + height - 6)
+            bottom = (x - 8 * side, y + height + 5)
+            pygame.draw.line(screen, (35, 24, 17), top, bottom, 6)
+            pygame.draw.line(screen, (118, 77, 44), top, bottom, 3)

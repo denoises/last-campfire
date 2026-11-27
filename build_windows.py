@@ -9,6 +9,7 @@ from pathlib import Path
 from audio import prepare_audio
 from load_image import RENDER_DIVISOR, ROOT
 from map_generate import STAMP_PIXELS
+from person import Person
 
 
 def prepare_assets(destination):
@@ -30,6 +31,9 @@ def prepare_assets(destination):
             source = ROOT / "image" / "low_settings" / group
             target = destination / group
             for path in source.rglob("*.png"):
+                frame = path.stem[-4:]
+                if group in ("person", "person_with_tree") and frame.isdigit() and int(frame) not in Person.WALK_FRAMES:
+                    continue
                 output = target / path.relative_to(source)
                 output.parent.mkdir(parents=True, exist_ok=True)
                 image = pygame.image.load(path)

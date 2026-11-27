@@ -155,6 +155,46 @@ class GameplayTests(unittest.TestCase):
         self.assertEqual(current.stones, 0)
         self.assertIsNotNone(current.wildlife.lure)
 
+    def test_sprinting_is_audible_and_decoys_redirect_pursuit(self):
+        current = self.round
+        current.player.position.update(-2300, -1700)
+        position = current.player.position + (340, 0)
+        enemy = Creature("stalker", position.copy(), position.copy(), pygame.Vector2(-1, 0))
+        current.wildlife.creatures.append(enemy)
+        current.update(.04, pygame.Vector2(0, 1), crouch=True)
+        self.assertIsNone(enemy.focus)
+        current.update(.04, pygame.Vector2(0, 1), sprint=True)
+        self.assertIsNotNone(enemy.focus)
+        current.stones = 1
+        self.assertTrue(current.cast_decoy())
+        current.update(.04, pygame.Vector2())
+        self.assertEqual(enemy.focus, current.wildlife.lure)
+
+    def test_darkness_deepens_at_edges_and_audio_loops_are_trimmed(self):
+        scene = self.game.scene
+        scene.fill((190, 190, 190))
+        self.game.light.draw(scene, .20)
+        self.assertLess(scene.get_at((5, 5)).r, scene.get_at(scene.get_rect().center).r)
+        self.assertGreater(self.game.fire_sound.get_length(), 10)
+        self.assertLess(self.game.fire_sound.get_length(), 12)
+        self.assertLess(self.game.action_sound.get_length(), self.game.throw_sound.get_length())
+
+    def test_physical_keys_and_frame_limit_toggle(self):
+        game = self.game
+        game.start_round()
+        original = game.round.player.position.copy()
+        game.handle_event(pygame.event.Event(pygame.KEYDOWN, key=0, scancode=pygame.KSCAN_D))
+        game.update(.04)
+        self.assertGreater(game.round.player.position.x, original.x)
+        game.handle_event(pygame.event.Event(pygame.KEYUP, key=0, scancode=pygame.KSCAN_D))
+        after = game.round.player.position.copy()
+        game.update(.04)
+        self.assertEqual(game.round.player.position, after)
+        game.handle_event(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_F8))
+        self.assertEqual(game.frame_limit, 30)
+        game.handle_event(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_F8))
+        self.assertEqual(game.frame_limit, 60)
+
     def test_score_save_and_restart(self):
         game = self.game
         with tempfile.TemporaryDirectory() as directory:

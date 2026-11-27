@@ -45,16 +45,18 @@ class Game:
         self.throw_sound = sound("throw")
         self.end_sound = sound("gg.mp3")
         self.fire_sound = sound("fire_loop")
+        self.footstep_sound = sound("step")
         self.fire_mix = pygame.Vector2()
         if pygame.mixer.get_init():
-            pygame.mixer.set_reserved(3)
+            pygame.mixer.set_reserved(4)
             self.action_channel = pygame.mixer.Channel(0)
             self.end_channel = pygame.mixer.Channel(1)
             self.fire_channel = pygame.mixer.Channel(2)
+            self.footstep_channel = pygame.mixer.Channel(3)
             self.action_channel.set_volume(0.65)
             self.end_channel.set_volume(0.75)
         else:
-            self.action_channel = self.end_channel = self.fire_channel = None
+            self.action_channel = self.end_channel = self.fire_channel = self.footstep_channel = None
         self.state = "menu"
         self.dirty = True
         self.frame_limit = 60
@@ -81,6 +83,8 @@ class Game:
             self.round.release_cached_world()
         if self.action_channel and state != "playing":
             self.action_channel.stop()
+        if self.footstep_channel and state != "playing":
+            self.footstep_channel.stop()
         if self.end_channel and state != "final":
             self.end_channel.stop()
         if self.fire_channel and self.fire_sound:
@@ -108,6 +112,8 @@ class Game:
     def start_round(self):
         if self.action_channel:
             self.action_channel.stop()
+        if self.footstep_channel:
+            self.footstep_channel.stop()
         if self.round:
             self.round.release_cached_world()
         self.round = Round(self.fire)
@@ -196,6 +202,9 @@ class Game:
         sprint = keys[pygame.K_LSHIFT] or keys[pygame.K_RSHIFT]
         crouch = keys[pygame.K_LCTRL] or keys[pygame.K_RCTRL]
         self.round.update(dt, movement, sprint, crouch)
+        if self.round.footstep is not None and self.footstep_channel and self.footstep_sound:
+            self.footstep_channel.set_volume(self.round.footstep)
+            self.footstep_channel.play(self.footstep_sound)
         if self.fire_channel and self.fire_sound:
             player = self.round.player.position
             distance = player.distance_to(self.fire.CENTER)

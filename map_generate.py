@@ -1,4 +1,5 @@
 import random
+from collections import deque
 from dataclasses import dataclass
 from functools import lru_cache
 
@@ -28,6 +29,8 @@ class Board:
         self.seed = seed
         self.landscape = landscape
         self.chunk = cache_owner_method(self.make_chunk, 40)
+        self.prefetch_area = ()
+        self.pending_chunks = deque()
         self.base, self.details, self.terrain_details, self.stone, self.ripple = self.make_textures()
 
     @staticmethod
@@ -104,13 +107,25 @@ class Board:
         return surface
 
     def draw(self, screen, area):
+        visible = tuple(chunk_positions(area))
         screen.blits(
             (
                 (self.chunk(x, y), (x * CHUNK_PIXELS - area.x // RENDER_DIVISOR, y * CHUNK_PIXELS - area.y // RENDER_DIVISOR))
-                for x, y in chunk_positions(area)
+                for x, y in visible
             ),
             doreturn=False,
         )
+        nearby = tuple(chunk_positions(area.inflate(280, 280)))
+        if nearby != self.prefetch_area:
+            pending = set(self.pending_chunks)
+            known = set(self.prefetch_area) - pending
+            self.pending_chunks = deque(tile for tile in nearby if tile not in known and tile not in visible)
+            self.prefetch_area = nearby
+        while self.pending_chunks:
+            tile = self.pending_chunks.popleft()
+            if tile not in visible:
+                self.chunk(*tile)
+                break
 
 
 @dataclass

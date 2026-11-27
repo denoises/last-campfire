@@ -7,7 +7,7 @@ from fire import Fire
 from load_image import ROOT, WORLD_SIZE, load_image, load_sound
 from map_generate import Board, Forest
 from person import Person
-from start_screen_and_cursor import Menu, draw_text
+from start_screen_and_cursor import Menu, draw_text, game_font
 from timer import format_time
 from weather import Light
 
@@ -97,8 +97,8 @@ class Game:
         self.screen = pygame.Surface(WORLD_SIZE).convert()
         self.scaled_screen = None
         self.clock = pygame.time.Clock()
-        self.font = pygame.font.Font(None, 40)
-        self.small = pygame.font.Font(None, 30)
+        self.font = game_font(40)
+        self.small = game_font(30)
         self.final = Final()
         self.scores = Scores()
         self.board = Board()

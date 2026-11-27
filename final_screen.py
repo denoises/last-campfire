@@ -6,7 +6,7 @@ from pathlib import Path
 import pygame
 
 from load_image import ROOT
-from start_screen_and_cursor import draw_text
+from start_screen_and_cursor import draw_text, game_font
 from timer import format_time, parse_time
 
 
@@ -49,9 +49,9 @@ class Scores:
 
 class Final:
     def __init__(self):
-        self.title = pygame.font.Font(None, 94)
-        self.body = pygame.font.Font(None, 42)
-        self.small = pygame.font.Font(None, 34)
+        self.title = game_font(94)
+        self.body = game_font(42)
+        self.small = game_font(34)
 
     def draw(self, screen, elapsed, scores, save_failed):
         screen.fill((26, 20, 18))
@@ -62,6 +62,6 @@ class Final:
             draw_text(screen, self.small, "Не удалось сохранить результат.", (960, 405), center=True)
         for rank, (nickname, milliseconds) in enumerate(scores, 1):
             y = 406 + (rank - 1) * 48
-            draw_text(screen, self.small, f"{rank}.  {nickname}", (656, y))
+            draw_text(screen, self.small, f"{rank}.  {nickname}", (656, y), max_width=420)
             draw_text(screen, self.small, format_time(milliseconds / 1000), (1110, y))
         draw_text(screen, self.body, "Enter / R: сыграть снова    Esc: в меню", (960, 906), center=True)

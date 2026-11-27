@@ -8,12 +8,14 @@ import pygame
 from embers import Embers
 from final_screen import Final, Scores
 from fire import Fire
+from forest_rules import BOG, Landscape
 from load_image import RENDER_DIVISOR, RENDER_SIZE, ROOT, WORLD_SIZE, load_image, load_sound
 from map_generate import Board, Forest
 from person import Person
 from start_screen_and_cursor import Menu, draw_text, game_font
 from timer import format_time
 from weather import Light
+from wind import Wind
 
 
 TITLE = "Последний костёр"
@@ -32,16 +34,24 @@ class Round:
     HEAT_LOSS = 30
     def __init__(self, fire):
         seed = random.getrandbits(64)
-        self.board = Board(seed)
+        self.landscape = Landscape(seed)
+        self.board = Board(seed, self.landscape)
         self.fire = fire
-        self.forest = Forest(seed)
+        self.forest = Forest(seed, self.landscape)
         self.player = Person((1005, 735))
         self.camera = self.player.position.copy()
         self.heat = self.MAX_HEAT
         self.elapsed = 0.0
         self.pending_tree = None
+        self.pending_find = None
         self.carried_fuel = 0
+        self.carried_damp = False
+        self.dry_progress = 0.0
+        self.soaked = 0.0
+        self.stamina = 1.0
+        self.exhausted = False
         self.embers = Embers()
+        self.wind = Wind(seed)
 
     def handle_ember(self):
         if self.player.action:
@@ -66,29 +76,67 @@ class Round:
             if not self.fire.can_refuel(self.player.position):
                 return False
             self.player.start_action("throw", pygame.Vector2(self.fire.CENTER))
-            self.heat = min(self.MAX_HEAT, self.heat + self.carried_fuel)
+            fuel = round(self.carried_fuel * 0.58) if self.carried_damp else self.carried_fuel
+            self.heat = min(self.MAX_HEAT, self.heat + fuel)
             self.carried_fuel = 0
+            self.carried_damp = False
         else:
             tree = self.forest.nearby_tree(self.player.position)
-            if tree is None:
+            branch = self.landscape.nearby(self.player.position, "branch", 84)
+            position = self.player.position
+            if branch and (tree is None or position.distance_squared_to(branch.position) < position.distance_squared_to(tree.base)):
+                self.pending_find = branch
+                target = branch.position
+            elif tree is not None:
+                self.pending_tree = tree
+                target = tree.base
+            else:
                 return False
-            self.pending_tree = tree
-            self.player.start_action("take", pygame.Vector2(tree.base))
+            self.player.start_action("take", pygame.Vector2(target))
         return True
 
-    def update(self, dt, movement, sprint=False):
-        dt = min(dt, self.heat / self.HEAT_LOSS)
+    def update(self, dt, movement, sprint=False, crouch=False):
+        direction, gust = self.wind.sample(self.elapsed)
+        shielded = gust and self.wind.shielding(self.player.position, self.fire.CENTER, direction)
+        heat_loss = self.HEAT_LOSS + (3 if shielded else 15) * gust
+        dt = min(dt, self.heat / heat_loss)
         self.elapsed += dt
-        self.heat = max(0.0, self.heat - dt * self.HEAT_LOSS)
-        self.player.update(dt, movement, self.fire, sprint)
+        self.heat = max(0.0, self.heat - dt * heat_loss)
+        before = self.player.position.copy()
+        terrain = self.landscape.terrain(before)
+        self.soaked = 4.5 if terrain == BOG else max(0.0, self.soaked - dt)
+        sprinting = sprint and not crouch and not self.exhausted and not self.player.carrying and terrain != BOG
+        pace = terrain.speed * (0.88 if self.soaked else 1) * (0.58 if crouch else 1)
+        self.player.update(dt, movement, self.fire, sprinting, pace)
+        moved = self.player.position != before
+        if moved:
+            self.landscape.step(self.player.position, tuple(movement.normalize()), self.elapsed, quiet=crouch)
+        stamina_change = -0.38 if sprinting and moved else 0.19 * terrain.recovery
+        self.stamina = max(0, min(1, self.stamina + dt * stamina_change))
+        if self.stamina == 0:
+            self.exhausted = True
+        elif self.stamina >= 0.35:
+            self.exhausted = False
         self.camera += (self.player.position - self.camera) * (1 - math.exp(-dt * 7))
         self.embers.update(self.elapsed)
         if self.pending_tree is not None and self.player.carrying:
             self.carried_fuel = self.pending_tree.fuel
+            self.carried_damp = self.landscape.terrain(self.pending_tree.base) == BOG
             if self.embers.warms(self.pending_tree.base, self.elapsed):
                 self.carried_fuel += self.embers.FUEL_BONUS
             self.forest.remove(self.pending_tree)
             self.pending_tree = None
+        if self.pending_find is not None and self.player.carrying:
+            self.carried_fuel = self.landscape.BRANCH_FUEL
+            self.carried_damp = self.landscape.terrain(self.pending_find.position) == BOG
+            self.landscape.collected.add(self.pending_find)
+            self.pending_find = None
+        if self.player.carrying and terrain == BOG:
+            self.carried_damp = True
+        drying = self.player.carrying and self.carried_damp and self.fire.can_refuel(self.player.position)
+        self.dry_progress = self.dry_progress + dt if drying else 0.0
+        if self.dry_progress >= 2.4:
+            self.carried_damp = False
 
     @property
     def view(self):
@@ -101,6 +149,7 @@ class Round:
         area = self.view
         origin = area.topleft
         self.board.draw(screen, area)
+        self.landscape.draw(screen, area, self.elapsed)
         if self.fire.RECT.colliderect(area):
             self.fire.draw(screen, self.elapsed, origin)
         trees = sorted(self.forest.trees_in(area, canopy=True), key=lambda tree: tree.base[1])
@@ -259,7 +308,8 @@ class Game:
             int(keys[pygame.K_DOWN] or keys[pygame.K_s]) - int(keys[pygame.K_UP] or keys[pygame.K_w]),
         )
         sprint = keys[pygame.K_LSHIFT] or keys[pygame.K_RSHIFT]
-        self.round.update(dt, movement, sprint)
+        crouch = keys[pygame.K_LCTRL] or keys[pygame.K_RCTRL]
+        self.round.update(dt, movement, sprint, crouch)
         if self.fire_channel and self.fire_sound:
             player = self.round.player.position
             distance = player.distance_to(self.fire.CENTER)
@@ -275,6 +325,7 @@ class Game:
         origin = self.round.view.topleft
         self.fire.draw_glow(self.scene, origin, self.round.heat / Round.MAX_HEAT)
         self.round.embers.draw(self.scene, origin, self.round.player.position, self.round.elapsed)
+        self.round.wind.draw(self.scene, origin, self.fire.CENTER, self.round.elapsed, self.round.heat / Round.MAX_HEAT)
         pygame.draw.rect(self.scene, (32, 23, 19), (845, 14, 100, 32), border_radius=5)
         draw_text(self.scene, self.font, format_time(self.round.elapsed), (895, 17), center=True)
 

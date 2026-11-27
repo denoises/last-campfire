@@ -29,7 +29,7 @@ class Person:
         else:
             self.direction = vertical
 
-    def update(self, dt, movement, fire, sprint=False):
+    def update(self, dt, movement, fire, sprint=False, pace=1.0):
         if self.action:
             self.action_time += dt
             if self.action_time >= self.ACTION_PERIOD:
@@ -44,7 +44,7 @@ class Person:
         self.face(movement)
         start = self.position
         speed = self.SPRINT_SPEED if sprint and not self.carrying else self.SPEED
-        proposed = start + movement.normalize() * speed * min(dt, 0.10)
+        proposed = start + movement.normalize() * speed * pace * min(dt, 0.10)
         self.position = fire.keep_clear(start, proposed)
         distance = self.position.distance_to(start)
         self.walk_time = (self.walk_time + distance) % self.STRIDE_LENGTH if distance else 0.0

@@ -5,6 +5,7 @@ from functools import lru_cache
 
 import pygame
 
+from embers import Embers
 from final_screen import Final, Scores
 from fire import Fire
 from load_image import RENDER_DIVISOR, RENDER_SIZE, ROOT, WORLD_SIZE, load_image, load_sound
@@ -40,6 +41,22 @@ class Round:
         self.elapsed = 0.0
         self.pending_tree = None
         self.carried_fuel = 0
+        self.embers = Embers()
+
+    def handle_ember(self):
+        if self.player.action:
+            return False
+        position = self.player.position
+        if self.embers.holding(self.elapsed):
+            if self.fire.can_refuel(position):
+                return False
+            self.embers.place(position, self.elapsed)
+        else:
+            if self.heat < self.embers.COST + 30 or not self.fire.can_refuel(position):
+                return False
+            self.heat -= self.embers.COST
+            self.embers.take(self.elapsed)
+        return True
 
     def interact(self):
         if self.player.action:
@@ -65,8 +82,11 @@ class Round:
         self.heat = max(0.0, self.heat - dt * self.HEAT_LOSS)
         self.player.update(dt, movement, self.fire, sprint)
         self.camera += (self.player.position - self.camera) * (1 - math.exp(-dt * 7))
+        self.embers.update(self.elapsed)
         if self.pending_tree is not None and self.player.carrying:
             self.carried_fuel = self.pending_tree.fuel
+            if self.embers.warms(self.pending_tree.base, self.elapsed):
+                self.carried_fuel += self.embers.FUEL_BONUS
             self.forest.remove(self.pending_tree)
             self.pending_tree = None
 
@@ -228,6 +248,9 @@ class Game:
         elif event.key == pygame.K_SPACE and self.state == "playing":
             if self.round.interact() and self.action_channel and self.action_sound:
                 self.action_channel.play(self.action_sound)
+        elif event.key == pygame.K_e and self.state == "playing":
+            if self.round.handle_ember() and self.action_channel and self.action_sound:
+                self.action_channel.play(self.action_sound)
 
     def update(self, dt):
         keys = pygame.key.get_pressed()
@@ -249,7 +272,9 @@ class Game:
     def draw_round(self):
         self.round.draw(self.scene)
         self.light.draw(self.scene, self.round.heat / Round.MAX_HEAT)
-        self.fire.draw_glow(self.scene, self.round.view.topleft, self.round.heat / Round.MAX_HEAT)
+        origin = self.round.view.topleft
+        self.fire.draw_glow(self.scene, origin, self.round.heat / Round.MAX_HEAT)
+        self.round.embers.draw(self.scene, origin, self.round.player.position, self.round.elapsed)
         pygame.draw.rect(self.scene, (32, 23, 19), (845, 14, 100, 32), border_radius=5)
         draw_text(self.scene, self.font, format_time(self.round.elapsed), (895, 17), center=True)
 

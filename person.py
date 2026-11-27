@@ -1,10 +1,11 @@
 import pygame
 
-from load_image import LOW_RES, load_image
+from load_image import LOW_RES, RENDER_DIVISOR, load_image
 
 
 class Person:
     SPEED = 300
+    SPRINT_SPEED = 420
     SPRITE_SIZE = (400, 400)
     SPRITE_ANCHOR = (205, 235)
     STRIDE_LENGTH = 190
@@ -28,7 +29,7 @@ class Person:
         else:
             self.direction = vertical
 
-    def update(self, dt, movement, fire):
+    def update(self, dt, movement, fire, sprint=False):
         if self.action:
             self.action_time += dt
             if self.action_time >= self.ACTION_PERIOD:
@@ -42,7 +43,8 @@ class Person:
 
         self.face(movement)
         start = self.position
-        proposed = start + movement.normalize() * self.SPEED * min(dt, 0.10)
+        speed = self.SPRINT_SPEED if sprint and not self.carrying else self.SPEED
+        proposed = start + movement.normalize() * speed * min(dt, 0.10)
         self.position = fire.keep_clear(start, proposed)
         distance = self.position.distance_to(start)
         self.walk_time = (self.walk_time + distance) % self.STRIDE_LENGTH if distance else 0.0
@@ -75,5 +77,6 @@ class Person:
             prefix = f"{folder}_{file_direction}" if self.carrying else file_direction
             filename = f"{prefix}{frame:04d}.png"
 
-        image = load_image(LOW_RES / folder / direction / filename, self.SPRITE_SIZE)
-        screen.blit(image, self.rect.move(-origin[0], -origin[1]))
+        size = tuple(dimension // RENDER_DIVISOR for dimension in self.SPRITE_SIZE)
+        image = load_image(LOW_RES / folder / direction / filename, size)
+        screen.blit(image, ((self.rect.x - origin[0]) // RENDER_DIVISOR, (self.rect.y - origin[1]) // RENDER_DIVISOR))

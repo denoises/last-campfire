@@ -1,12 +1,13 @@
 import math
 import random
 import sqlite3
+from functools import lru_cache
 
 import pygame
 
 from final_screen import Final, Scores
 from fire import Fire
-from load_image import ROOT, WORLD_SIZE, load_image, load_sound
+from load_image import RENDER_DIVISOR, RENDER_SIZE, ROOT, WORLD_SIZE, load_image, load_sound
 from map_generate import Board, Forest
 from person import Person
 from start_screen_and_cursor import Menu, draw_text, game_font
@@ -18,11 +19,16 @@ TITLE = "Последний костёр"
 DEFAULT_NICKNAME = "Лесоруб"
 
 
+@lru_cache(maxsize=30)
+def foreground_canopy(image):
+    canopy = image.copy()
+    canopy.set_alpha(105)
+    return canopy
+
+
 class Round:
     MAX_HEAT = 1000
     HEAT_LOSS = 30
-    FUEL_HEAT = 150
-
     def __init__(self, fire):
         seed = random.getrandbits(64)
         self.board = Board(seed)
@@ -33,6 +39,7 @@ class Round:
         self.heat = self.MAX_HEAT
         self.elapsed = 0.0
         self.pending_tree = None
+        self.carried_fuel = 0
 
     def interact(self):
         if self.player.action:
@@ -42,7 +49,8 @@ class Round:
             if not self.fire.can_refuel(self.player.position):
                 return False
             self.player.start_action("throw", pygame.Vector2(self.fire.CENTER))
-            self.heat = min(self.MAX_HEAT, self.heat + self.FUEL_HEAT)
+            self.heat = min(self.MAX_HEAT, self.heat + self.carried_fuel)
+            self.carried_fuel = 0
         else:
             tree = self.forest.nearby_tree(self.player.position)
             if tree is None:
@@ -51,19 +59,26 @@ class Round:
             self.player.start_action("take", pygame.Vector2(tree.base))
         return True
 
-    def update(self, dt, movement):
+    def update(self, dt, movement, sprint=False):
         dt = min(dt, self.heat / self.HEAT_LOSS)
         self.elapsed += dt
         self.heat = max(0.0, self.heat - dt * self.HEAT_LOSS)
-        self.player.update(dt, movement, self.fire)
+        self.player.update(dt, movement, self.fire, sprint)
         self.camera += (self.player.position - self.camera) * (1 - math.exp(-dt * 7))
         if self.pending_tree is not None and self.player.carrying:
+            self.carried_fuel = self.pending_tree.fuel
             self.forest.remove(self.pending_tree)
             self.pending_tree = None
 
+    @property
+    def view(self):
+        area = pygame.Rect((0, 0), WORLD_SIZE)
+        area.center = (round(self.camera.x / RENDER_DIVISOR) * RENDER_DIVISOR,
+                       round(self.camera.y / RENDER_DIVISOR) * RENDER_DIVISOR)
+        return area
+
     def draw(self, screen):
-        area = screen.get_rect()
-        area.center = (round(self.camera.x), round(self.camera.y))
+        area = self.view
         origin = area.topleft
         self.board.draw(screen, area)
         if self.fire.RECT.colliderect(area):
@@ -71,9 +86,16 @@ class Round:
         trees = sorted(self.forest.trees_in(area, canopy=True), key=lambda tree: tree.base[1])
         foreground = []
         background = []
+        player_center = self.player.position
+        body = pygame.Rect(round(player_center.x) - 36, round(player_center.y) - 104, 72, 104)
         for tree in trees:
-            layers = foreground if tree.base[1] > self.player.position.y else background
-            layers.append((tree.image, tree.rect.move(-area.x, -area.y)))
+            in_front = tree.base[1] > player_center.y
+            layers = foreground if in_front else background
+            image = tree.image
+            if in_front and tree.rect.colliderect(body):
+                image = foreground_canopy(image)
+            layers.append((image, ((tree.rect.x - area.x) // RENDER_DIVISOR,
+                                   (tree.rect.y - area.y) // RENDER_DIVISOR)))
         screen.blits(background, doreturn=False)
         self.player.draw(screen, origin)
         screen.blits(foreground, doreturn=False)
@@ -86,27 +108,29 @@ class Game:
         width = min(1280, int(desktop_width * 0.9), int(desktop_height * 0.85 * 16 / 9))
         self.window = pygame.display.set_mode((width, round(width * 9 / 16)), pygame.RESIZABLE)
         self.screen = pygame.Surface(WORLD_SIZE).convert()
+        self.scene = pygame.Surface(RENDER_SIZE).convert()
         self.scaled_screen = None
         self.clock = pygame.time.Clock()
-        self.font = game_font(40)
-        self.small = game_font(30)
+        self.font = game_font(20)
+        self.small = game_font(15)
         self.final = Final()
         self.scores = Scores()
         self.fire = Fire()
         self.light = Light()
-        self.round = Round(self.fire)
+        self.round = None
         self.menu = Menu()
-        self.first_round = True
         self.action_sound = load_sound("take-throw.mp3")
         self.end_sound = load_sound("gg.mp3")
+        self.fire_sound = load_sound("fire.mp3")
         if pygame.mixer.get_init():
-            pygame.mixer.set_reserved(2)
+            pygame.mixer.set_reserved(3)
             self.action_channel = pygame.mixer.Channel(0)
             self.end_channel = pygame.mixer.Channel(1)
+            self.fire_channel = pygame.mixer.Channel(2)
             self.action_channel.set_volume(0.65)
             self.end_channel.set_volume(0.75)
         else:
-            self.action_channel = self.end_channel = None
+            self.action_channel = self.end_channel = self.fire_channel = None
         self.state = "menu"
         self.dirty = True
         try:
@@ -130,6 +154,12 @@ class Game:
             self.action_channel.stop()
         if self.end_channel and state != "final":
             self.end_channel.stop()
+        if self.fire_channel and self.fire_sound:
+            if state == "playing":
+                self.fire_channel.set_volume(0)
+                self.fire_channel.play(self.fire_sound, loops=-1)
+            else:
+                self.fire_channel.stop()
         if pygame.mixer.get_init():
             if state == "paused":
                 pygame.mixer.music.pause()
@@ -144,9 +174,7 @@ class Game:
     def start_round(self):
         if self.action_channel:
             self.action_channel.stop()
-        if not self.first_round:
-            self.round = Round(self.fire)
-        self.first_round = False
+        self.round = Round(self.fire)
         self.change_state("playing")
 
     def finish_round(self):
@@ -172,6 +200,13 @@ class Game:
             self.nickname += "".join(char for char in event.text if char.isprintable())[:remaining]
             self.dirty = True
 
+        if self.state == "menu" and event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            viewport = self.viewport(pygame.display.get_surface())
+            if viewport.collidepoint(event.pos):
+                x = (event.pos[0] - viewport.x) * WORLD_SIZE[0] / viewport.width
+                y = (event.pos[1] - viewport.y) * WORLD_SIZE[1] / viewport.height
+                if self.menu.START.collidepoint(x, y):
+                    self.start_round()
         if event.type != pygame.KEYDOWN:
             return
 
@@ -200,40 +235,56 @@ class Game:
             int(keys[pygame.K_RIGHT] or keys[pygame.K_d]) - int(keys[pygame.K_LEFT] or keys[pygame.K_a]),
             int(keys[pygame.K_DOWN] or keys[pygame.K_s]) - int(keys[pygame.K_UP] or keys[pygame.K_w]),
         )
-        self.round.update(dt, movement)
+        sprint = keys[pygame.K_LSHIFT] or keys[pygame.K_RSHIFT]
+        self.round.update(dt, movement, sprint)
+        if self.fire_channel and self.fire_sound:
+            player = self.round.player.position
+            distance = player.distance_to(self.fire.CENTER)
+            volume = max(0, 1 - distance / 950) * (0.18 + 0.22 * self.round.heat / Round.MAX_HEAT)
+            pan = max(-1, min(1, (self.fire.CENTER[0] - player.x) / 450))
+            self.fire_channel.set_volume(volume * (1 - max(0, pan)), volume * (1 + min(0, pan)))
         if self.round.heat <= 0:
             self.finish_round()
 
     def draw_round(self):
-        self.round.draw(self.screen)
-        self.light.draw(self.screen, self.round.heat / Round.MAX_HEAT)
-        pygame.draw.rect(self.screen, (32, 23, 19), (1690, 29, 200, 64), border_radius=10)
-        draw_text(self.screen, self.font, format_time(self.round.elapsed), (1790, 35), center=True)
+        self.round.draw(self.scene)
+        self.light.draw(self.scene, self.round.heat / Round.MAX_HEAT)
+        self.fire.draw_glow(self.scene, self.round.view.topleft, self.round.heat / Round.MAX_HEAT)
+        pygame.draw.rect(self.scene, (32, 23, 19), (845, 14, 100, 32), border_radius=5)
+        draw_text(self.scene, self.font, format_time(self.round.elapsed), (895, 17), center=True)
 
         if self.state == "paused":
-            pygame.draw.rect(self.screen, (32, 23, 19), (640, 424, 640, 210), border_radius=16)
-            draw_text(self.screen, self.font, "Пауза", (960, 474), center=True)
-            draw_text(self.screen, self.small, "P: продолжить    Esc: в меню", (960, 553), center=True)
+            pygame.draw.rect(self.scene, (32, 23, 19), (320, 212, 320, 105), border_radius=8)
+            draw_text(self.scene, self.font, "Пауза", (480, 237), center=True)
+            draw_text(self.scene, self.small, "P: продолжить    Esc: в меню", (480, 276), center=True)
+
+    @staticmethod
+    def viewport(window):
+        width, height = window.get_size()
+        ratio = min(width / WORLD_SIZE[0], height / WORLD_SIZE[1])
+        viewport = pygame.Rect(0, 0, max(1, round(WORLD_SIZE[0] * ratio)), max(1, round(WORLD_SIZE[1] * ratio)))
+        viewport.center = window.get_rect().center
+        return viewport
 
     def present(self):
         self.window = pygame.display.get_surface()
-        width, height = self.window.get_size()
-        ratio = min(width / WORLD_SIZE[0], height / WORLD_SIZE[1])
-        size = (max(1, round(WORLD_SIZE[0] * ratio)), max(1, round(WORLD_SIZE[1] * ratio)))
-        if size == WORLD_SIZE:
-            frame = self.screen
+        viewport = self.viewport(self.window)
+        size = viewport.size
+        source = self.screen if self.state in ('menu', 'final') else self.scene
+        if size == source.get_size():
+            frame = source
         else:
             if self.scaled_screen is None or self.scaled_screen.get_size() != size:
                 self.scaled_screen = pygame.Surface(size).convert(self.screen)
-            frame = pygame.transform.scale(self.screen, size, self.scaled_screen)
-        if size != (width, height):
+            frame = pygame.transform.scale(source, size, self.scaled_screen)
+        if size != self.window.get_size():
             self.window.fill((0, 0, 0))
-        self.window.blit(frame, ((width - size[0]) // 2, (height - size[1]) // 2))
+        self.window.blit(frame, viewport)
         pygame.display.flip()
 
     def run(self):
         while True:
-            dt = self.clock.tick(60) / 1000
+            dt = self.clock.tick(60 if self.state == 'playing' else 24) / 1000
             previous_round = self.round
             was_playing = self.state == "playing"
             for event in pygame.event.get():
@@ -263,6 +314,7 @@ def main():
         Game().run()
     finally:
         load_image.cache_clear()
+        foreground_canopy.cache_clear()
         pygame.quit()
 
 

@@ -6,6 +6,8 @@ import pygame
 
 ROOT = Path(__file__).resolve().parent
 WORLD_SIZE = (1920, 1080)
+RENDER_DIVISOR = 2
+RENDER_SIZE = tuple(dimension // RENDER_DIVISOR for dimension in WORLD_SIZE)
 LOW_RES = Path("image/low_settings")
 
 

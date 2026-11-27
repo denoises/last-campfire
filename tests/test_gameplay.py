@@ -1,0 +1,169 @@
+import os
+import random
+import tempfile
+import unittest
+from pathlib import Path
+
+os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
+os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
+
+import pygame
+
+from final_screen import Scores
+from forest_rules import BOG, OPEN, STONES, THICKET, TRAIL
+from load_image import RENDER_SIZE
+from main import Game, Round
+from map_generate import CHUNK_PIXELS
+from wildlife import Creature
+
+
+class GameplayTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        pygame.init()
+        cls.game = Game()
+
+    @classmethod
+    def tearDownClass(cls):
+        pygame.quit()
+
+    def setUp(self):
+        random.seed(40)
+        self.round = Round(self.game.fire)
+        self.round.wildlife.next_spawn = float("inf")
+        self.near_fire = pygame.Vector2(990, 688)
+        self.search_area = pygame.Rect(-2400, -2400, 5400, 5400)
+
+    def test_adjacent_chunks_join_and_cache_is_bounded(self):
+        board = self.round.board
+        for index in range(-22, 22):
+            left = board.chunk(index, 0)
+            right = board.chunk(index + 1, 0)
+            lower = board.chunk(index, 1)
+            for offset in range(CHUNK_PIXELS):
+                self.assertEqual(left.get_at((CHUNK_PIXELS - 1, offset)), right.get_at((0, offset)))
+                self.assertEqual(left.get_at((offset, CHUNK_PIXELS - 1)), lower.get_at((offset, 0)))
+        self.assertLessEqual(board.chunk.cache_info().currsize, 40)
+
+    def test_diagonal_assets_camera_and_campfire_collision(self):
+        current = self.round
+        screen = pygame.Surface(RENDER_SIZE)
+        for x, y in ((1, 1), (-1, 1), (1, -1), (-1, -1)):
+            movement = pygame.Vector2(x, y)
+            for carrying in (False, True):
+                current.player.carrying = carrying
+                current.player.face(movement)
+                for index in range(50):
+                    current.player.walk_time = (index + .5) * current.player.STRIDE_LENGTH / 50
+                    current.player.draw(screen)
+        current.player.carrying = False
+        current.player.position = self.near_fire.copy()
+        current.update(.10, pygame.Vector2(0, -1))
+        self.assertGreaterEqual(current.player.position.distance_to(current.fire.CENTER),
+                                current.fire.SOLID_RADIUS - 1e-6)
+        current.camera = current.player.position.copy()
+        original_x = current.camera.x
+        current.update(1 / 60, pygame.Vector2(1, 0))
+        self.assertLess(original_x, current.camera.x)
+        self.assertLess(current.camera.x, current.player.position.x)
+
+    def test_ember_warms_fuel_and_burned_trees_stay_removed(self):
+        current = self.round
+        current.player.position = self.near_fire.copy()
+        self.assertTrue(current.handle_ember())
+        self.assertEqual(current.heat, current.MAX_HEAT - current.embers.COST)
+        tree = next(tree for tree in current.forest.trees_in(self.search_area)
+                    if current.landscape.terrain(tree.base) not in (BOG, STONES))
+        current.player.position.update(tree.base)
+        self.assertTrue(current.handle_ember())
+        self.assertTrue(current.interact())
+        self.assertFalse(current.interact())
+        current.update(.25, pygame.Vector2())
+        self.assertEqual(current.carried_fuel, tree.fuel)
+        current.forest.chunk.cache_clear()
+        self.assertFalse(any(item.base == tree.base for item in current.forest.trees_in(self.search_area)))
+        current.player.position = self.near_fire.copy()
+        self.assertTrue(current.interact())
+        current.update(.25, pygame.Vector2())
+        current.update(2.5, pygame.Vector2())
+        self.assertTrue(current.embers.warms(tree.base, current.elapsed))
+
+    def test_terrain_tradeoffs_and_drying(self):
+        current = self.round
+        sample = {}
+        for x in range(-1500, 2200, 38):
+            for y in range(-1500, 2200, 38):
+                sample[current.landscape.terrain((x, y))] = (x, y)
+        self.assertEqual(set(sample), {OPEN, TRAIL, THICKET, BOG, STONES})
+        self.assertGreater(TRAIL.speed, THICKET.speed)
+        self.assertGreater(STONES.speed, BOG.speed)
+        current.player.position.update(sample[BOG])
+        current.update(.05, pygame.Vector2(1, 0))
+        self.assertGreater(current.soaked, 0)
+        current.player.position = self.near_fire.copy()
+        current.player.carrying = current.carried_damp = True
+        current.update(2.5, pygame.Vector2())
+        self.assertFalse(current.carried_damp)
+
+    def test_wind_protection_and_cairn_cache(self):
+        current = self.round
+        current.elapsed = 19.5
+        center = pygame.Vector2(current.fire.CENTER)
+        direction, _ = current.wind.sample(current.elapsed)
+        losses = []
+        for side in (-1, 1):
+            current.player.position = center + direction * side * 75
+            current.heat = 900
+            current.elapsed = 19.5
+            current.update(.5, pygame.Vector2())
+            losses.append(900 - current.heat)
+        self.assertLess(losses[0], losses[1])
+        cairn = next(item for item in current.landscape.visible_finds(self.search_area) if item.kind == "cairn")
+        current.player.position.update(cairn.position)
+        self.assertTrue(current.investigate())
+        self.assertIsNone(current.pending_find)
+        current.embers.take(current.elapsed)
+        self.assertTrue(current.investigate())
+        current.update(.25, pygame.Vector2())
+        self.assertEqual(current.carried_fuel, current.landscape.CACHE_FUEL)
+        self.assertIn(cairn, current.landscape.activated)
+
+    def test_wildlife_wards_decoy_and_resource_recovery(self):
+        current = self.round
+        current.player.position.update(-1000, -1000)
+        current.player.carrying = True
+        current.carried_fuel = 213
+        anchor = current.player.position + (11, 0)
+        enemy = Creature("stalker", anchor.copy(), anchor.copy(), pygame.Vector2(-1, 0))
+        current.wildlife.creatures.append(enemy)
+        current.embers.take(current.elapsed)
+        current.update(.05, pygame.Vector2())
+        self.assertTrue(current.player.carrying)
+        current.embers.held_until = 0
+        enemy.position = anchor.copy()
+        current.update(.05, pygame.Vector2())
+        self.assertFalse(current.player.carrying)
+        self.assertEqual(current.landscape.dropped[0].fuel, 213)
+        self.assertTrue(current.interact())
+        current.update(.25, pygame.Vector2())
+        self.assertEqual(current.carried_fuel, 213)
+        current.stones = 1
+        self.assertTrue(current.cast_decoy())
+        self.assertEqual(current.stones, 0)
+        self.assertIsNotNone(current.wildlife.lure)
+
+    def test_score_save_and_restart(self):
+        game = self.game
+        with tempfile.TemporaryDirectory() as directory:
+            game.scores = Scores(Path(directory) / "scores.db")
+            game.start_round()
+            first = game.round
+            game.round.heat = .001
+            game.update(1)
+            self.assertEqual(game.state, "final")
+            self.assertFalse(game.save_failed)
+            self.assertGreaterEqual(len(game.results), 1)
+            game.start_round()
+            self.assertIsNot(game.round, first)
+            self.assertEqual(game.round.heat, Round.MAX_HEAT)
+            self.assertEqual(game.round.elapsed, 0)

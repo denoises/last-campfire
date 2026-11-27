@@ -15,11 +15,19 @@ from person import Person
 from start_screen_and_cursor import Menu, draw_text, game_font
 from timer import format_time
 from weather import Light
+from wildlife import Wildlife
 from wind import Wind
 
 
 TITLE = "Последний костёр"
 DEFAULT_NICKNAME = "Лесоруб"
+ACTION_KEYS = {
+    pygame.KSCAN_R: pygame.K_r,
+    pygame.KSCAN_P: pygame.K_p,
+    pygame.KSCAN_E: pygame.K_e,
+    pygame.KSCAN_F: pygame.K_f,
+    pygame.KSCAN_Q: pygame.K_q,
+}
 
 
 @lru_cache(maxsize=30)
@@ -50,8 +58,56 @@ class Round:
         self.soaked = 0.0
         self.stamina = 1.0
         self.exhausted = False
+        self.stones = 0
         self.embers = Embers()
         self.wind = Wind(seed)
+        self.wildlife = Wildlife(seed)
+
+    def investigate(self):
+        if self.player.action:
+            return False
+        position = self.player.position
+        cairn = self.landscape.nearby(position, "cairn")
+        if cairn:
+            echoed = self.landscape.echo(cairn, self.elapsed)
+            lit = self.embers.holding(self.elapsed) or self.embers.warms(cairn.position, self.elapsed)
+            if lit and not self.player.carrying and cairn not in self.landscape.activated:
+                self.pending_find = cairn
+                self.player.start_action("take", pygame.Vector2(cairn.position))
+                return True
+            return echoed
+        if self.stones < 3 and self.landscape.take_stone(position):
+            self.stones += 1
+            return True
+        return False
+
+    def cast_decoy(self):
+        if self.player.action:
+            return False
+        if self.stones:
+            self.stones -= 1
+        elif self.player.carrying and 0 < self.carried_fuel <= self.landscape.BRANCH_FUEL:
+            self.player.carrying = False
+            self.carried_fuel = 0
+            self.carried_damp = False
+        else:
+            return False
+        facing = self.player.direction
+        heading = pygame.Vector2(("right" in facing) - ("left" in facing),
+                                 ("down" in facing) - ("up" in facing))
+        self.wildlife.cast(self.player.position, heading.normalize(), self.elapsed)
+        return True
+
+    def on_contact(self, creature):
+        self.heat = max(0, self.heat - (48 if creature == "scavenger" else 78))
+        self.embers.held_until = 0.0
+        if self.player.carrying and self.carried_fuel:
+            self.landscape.drop_fuel(self.player.position, self.carried_fuel, self.carried_damp)
+        self.player.carrying = False
+        self.carried_fuel = 0
+        self.carried_damp = False
+        self.player.action = None
+        self.pending_tree = self.pending_find = None
 
     def handle_ember(self):
         if self.player.action:
@@ -99,9 +155,10 @@ class Round:
         direction, gust = self.wind.sample(self.elapsed)
         shielded = gust and self.wind.shielding(self.player.position, self.fire.CENTER, direction)
         heat_loss = self.HEAT_LOSS + (3 if shielded else 15) * gust
-        dt = min(dt, self.heat / heat_loss)
+        remaining = self.heat / heat_loss
+        dt = min(dt, remaining)
         self.elapsed += dt
-        self.heat = max(0.0, self.heat - dt * heat_loss)
+        self.heat = 0.0 if dt >= remaining else self.heat - dt * heat_loss
         before = self.player.position.copy()
         terrain = self.landscape.terrain(before)
         self.soaked = 4.5 if terrain == BOG else max(0.0, self.soaked - dt)
@@ -127,9 +184,14 @@ class Round:
             self.forest.remove(self.pending_tree)
             self.pending_tree = None
         if self.pending_find is not None and self.player.carrying:
-            self.carried_fuel = self.landscape.BRANCH_FUEL
-            self.carried_damp = self.landscape.terrain(self.pending_find.position) == BOG
-            self.landscape.collected.add(self.pending_find)
+            if self.pending_find.kind == "cairn":
+                self.carried_fuel = self.landscape.CACHE_FUEL
+                self.carried_damp = False
+                self.landscape.activated.add(self.pending_find)
+            else:
+                self.carried_fuel = self.pending_find.fuel or self.landscape.BRANCH_FUEL
+                self.carried_damp = self.pending_find.damp or self.landscape.terrain(self.pending_find.position) == BOG
+                self.landscape.collect(self.pending_find)
             self.pending_find = None
         if self.player.carrying and terrain == BOG:
             self.carried_damp = True
@@ -137,6 +199,11 @@ class Round:
         self.dry_progress = self.dry_progress + dt if drying else 0.0
         if self.dry_progress >= 2.4:
             self.carried_damp = False
+        contact = self.wildlife.update(dt, self.elapsed, self.player.position, self.landscape, self.fire.CENTER,
+                                       self.heat / self.MAX_HEAT, self.embers, moving=moved,
+                                       sprinting=sprinting, crouched=crouch, burdened=self.player.carrying)
+        if contact is not None:
+            self.on_contact(contact)
 
     @property
     def view(self):
@@ -150,6 +217,7 @@ class Round:
         origin = area.topleft
         self.board.draw(screen, area)
         self.landscape.draw(screen, area, self.elapsed)
+        self.wildlife.draw_tracks(screen, area, self.elapsed)
         if self.fire.RECT.colliderect(area):
             self.fire.draw(screen, self.elapsed, origin)
         trees = sorted(self.forest.trees_in(area, canopy=True), key=lambda tree: tree.base[1])
@@ -166,7 +234,13 @@ class Round:
             layers.append((image, ((tree.rect.x - area.x) // RENDER_DIVISOR,
                                    (tree.rect.y - area.y) // RENDER_DIVISOR)))
         screen.blits(background, doreturn=False)
+        for creature in self.wildlife.creatures:
+            if creature.position.y <= player_center.y:
+                self.wildlife.draw_creature(creature, screen, area)
         self.player.draw(screen, origin)
+        for creature in self.wildlife.creatures:
+            if creature.position.y > player_center.y:
+                self.wildlife.draw_creature(creature, screen, area)
         screen.blits(foreground, doreturn=False)
 
 
@@ -202,6 +276,7 @@ class Game:
             self.action_channel = self.end_channel = self.fire_channel = None
         self.state = "menu"
         self.dirty = True
+        self.pressed_scans = set()
         try:
             self.nickname = (ROOT / "nickname.txt").read_text(encoding="utf-8-sig").strip()[:24]
         except (OSError, UnicodeError):
@@ -261,8 +336,16 @@ class Game:
         if event.type in (pygame.WINDOWEXPOSED, pygame.WINDOWRESIZED, pygame.VIDEORESIZE):
             self.dirty = True
 
-        if event.type == pygame.WINDOWFOCUSLOST and self.state == "playing":
-            self.change_state("paused")
+        if event.type == pygame.WINDOWFOCUSLOST:
+            self.pressed_scans.clear()
+            if self.state == "playing":
+                self.change_state("paused")
+
+        scan = getattr(event, "scancode", None)
+        if event.type == pygame.KEYUP:
+            self.pressed_scans.discard(scan)
+        elif event.type == pygame.KEYDOWN and scan is not None:
+            self.pressed_scans.add(scan)
 
         if self.state == "menu" and event.type == pygame.TEXTINPUT:
             remaining = 24 - len(self.nickname)
@@ -278,34 +361,42 @@ class Game:
                     self.start_round()
         if event.type != pygame.KEYDOWN:
             return
+        key = ACTION_KEYS.get(scan, event.key)
 
-        if event.key == pygame.K_ESCAPE:
+        if key == pygame.K_ESCAPE:
             self.change_state("menu")
         elif self.state == "menu":
-            if event.key == pygame.K_RETURN:
+            if key == pygame.K_RETURN:
                 self.start_round()
-            elif event.key == pygame.K_BACKSPACE:
+            elif key == pygame.K_BACKSPACE:
                 self.nickname = self.nickname[:-1]
                 self.dirty = True
-        elif event.key == pygame.K_r or (self.state == "final" and event.key == pygame.K_RETURN):
+        elif key == pygame.K_r or (self.state == "final" and key == pygame.K_RETURN):
             self.start_round()
-        elif event.key == pygame.K_p:
+        elif key == pygame.K_p:
             if self.state == "playing":
                 self.change_state("paused")
             elif self.state == "paused":
                 self.change_state("playing")
-        elif event.key == pygame.K_SPACE and self.state == "playing":
+        elif key == pygame.K_SPACE and self.state == "playing":
             if self.round.interact() and self.action_channel and self.action_sound:
                 self.action_channel.play(self.action_sound)
-        elif event.key == pygame.K_e and self.state == "playing":
+        elif key == pygame.K_e and self.state == "playing":
             if self.round.handle_ember() and self.action_channel and self.action_sound:
+                self.action_channel.play(self.action_sound)
+        elif key == pygame.K_f and self.state == "playing":
+            if self.round.investigate() and self.action_channel and self.action_sound:
+                self.action_channel.play(self.action_sound)
+        elif key == pygame.K_q and self.state == "playing":
+            if self.round.cast_decoy() and self.action_channel and self.action_sound:
                 self.action_channel.play(self.action_sound)
 
     def update(self, dt):
         keys = pygame.key.get_pressed()
+        scans = self.pressed_scans
         movement = pygame.Vector2(
-            int(keys[pygame.K_RIGHT] or keys[pygame.K_d]) - int(keys[pygame.K_LEFT] or keys[pygame.K_a]),
-            int(keys[pygame.K_DOWN] or keys[pygame.K_s]) - int(keys[pygame.K_UP] or keys[pygame.K_w]),
+            int(keys[pygame.K_RIGHT] or pygame.KSCAN_D in scans) - int(keys[pygame.K_LEFT] or pygame.KSCAN_A in scans),
+            int(keys[pygame.K_DOWN] or pygame.KSCAN_S in scans) - int(keys[pygame.K_UP] or pygame.KSCAN_W in scans),
         )
         sprint = keys[pygame.K_LSHIFT] or keys[pygame.K_RSHIFT]
         crouch = keys[pygame.K_LCTRL] or keys[pygame.K_RCTRL]
@@ -326,6 +417,7 @@ class Game:
         self.fire.draw_glow(self.scene, origin, self.round.heat / Round.MAX_HEAT)
         self.round.embers.draw(self.scene, origin, self.round.player.position, self.round.elapsed)
         self.round.wind.draw(self.scene, origin, self.fire.CENTER, self.round.elapsed, self.round.heat / Round.MAX_HEAT)
+        self.round.landscape.draw_echoes(self.scene, self.round.view, self.round.elapsed)
         pygame.draw.rect(self.scene, (32, 23, 19), (845, 14, 100, 32), border_radius=5)
         draw_text(self.scene, self.font, format_time(self.round.elapsed), (895, 17), center=True)
 

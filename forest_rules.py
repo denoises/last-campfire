@@ -28,6 +28,8 @@ STONES = Terrain("stones", 0.95, 1.0)
 class Find:
     kind: str
     position: tuple[int, int]
+    fuel: int = 0
+    damp: bool = False
 
 
 class Landscape:
@@ -42,6 +44,8 @@ class Landscape:
         self.collected = set()
         self.activated = set()
         self.echoes = deque(maxlen=3)
+        self.dropped = deque(maxlen=24)
+        self.stone_sites = set()
         self.tracks = deque(maxlen=90)
         self.track_position = None
 
@@ -76,6 +80,55 @@ class Landscape:
                 item = self.find_cell(cx, cy)
                 if item and area.collidepoint(item.position) and item not in self.collected:
                     yield item
+        yield from (item for item in self.dropped if item not in self.collected and area.collidepoint(item.position))
+
+    def drop_fuel(self, position, fuel, damp):
+        point = (round(position[0]), round(position[1]))
+        item = Find("branch", point, fuel, damp)
+        self.collected.discard(item)
+        if item not in self.dropped:
+            self.dropped.append(item)
+
+    def collect(self, item):
+        if item in self.dropped:
+            self.dropped.remove(item)
+        else:
+            self.collected.add(item)
+
+    def take_stone(self, position):
+        site = (int(position[0] // 110), int(position[1] // 110))
+        if self.terrain(position) != STONES or site in self.stone_sites:
+            return False
+        self.stone_sites.add(site)
+        return True
+
+    def echo(self, item, elapsed):
+        for origin, start in self.echoes:
+            if item.position == origin and elapsed - start < 6:
+                return False
+        self.echoes.append((item.position, elapsed))
+        return True
+
+    def draw_echoes(self, screen, area, elapsed):
+        for origin, start in self.echoes:
+            age = elapsed - start
+            if age >= 3.6:
+                continue
+            origin = pygame.Vector2(origin)
+            delta = pygame.Vector2(Fire.CENTER) - origin
+            if not delta:
+                continue
+            direction = delta.normalize()
+            across = pygame.Vector2(-direction.y, direction.x)
+            for index in range(8):
+                distance = 26 + age * 76 - index * 16
+                if distance <= 0:
+                    continue
+                point = origin + direction * min(delta.length(), distance) + across * (index % 3 - 1) * 5
+                if area.collidepoint(point):
+                    fade = (1 - age / 3.6) * (1 - index / 11)
+                    color = (round(255 * fade), round(190 * fade), round(107 * fade))
+                    pygame.draw.circle(screen, color, self.screen_point(point, area), 2)
 
     def nearby(self, position, kind, radius=98):
         area = pygame.Rect(0, 0, radius * 2 + 3, radius * 2 + 3)

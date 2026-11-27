@@ -3,6 +3,7 @@ from dataclasses import dataclass
 import pygame
 
 from load_image import RENDER_DIVISOR
+from props import draw_prop, sprite
 
 
 @dataclass(frozen=True)
@@ -94,6 +95,4 @@ class Embers:
         bounds = image.get_rect(center=center)
         if screen.get_rect().colliderect(bounds):
             screen.blit(image, bounds, special_flags=pygame.BLEND_RGB_ADD)
-            pygame.draw.circle(screen, (146 + level * 8, 47 + level * 11, 14), center, 3)
-            if level > 2:
-                pygame.draw.circle(screen, (247, 189, 99), center, 1)
+            draw_prop(screen, sprite("ember", opacity=45 + level * 26), center)

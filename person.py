@@ -1,6 +1,7 @@
 import pygame
 
 from load_image import LOW_RES, RENDER_DIVISOR, animation_frame
+from props import draw_prop, sprite
 
 
 class Person:
@@ -96,8 +97,5 @@ class Person:
         lift = 62 if "up" in self.direction else 55
         x = round((self.position.x - origin[0]) / RENDER_DIVISOR) + 13 * side
         y = round((self.position.y - origin[1] - lift) / RENDER_DIVISOR)
-        for height in (-3, 2) if self.cargo == "cache" else (0,):
-            top = (x + 10 * side, y + height - 6)
-            bottom = (x - 8 * side, y + height + 5)
-            pygame.draw.line(screen, (35, 24, 17), top, bottom, 6)
-            pygame.draw.line(screen, (118, 77, 44), top, bottom, 3)
+        prop = sprite("logs" if self.cargo == "cache" else "twig", flip=side == -1, width=22)
+        draw_prop(screen, prop, (x, y))

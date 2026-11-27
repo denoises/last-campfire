@@ -8,6 +8,7 @@ import pygame
 
 from forest_rules import THICKET, Landscape
 from load_image import load_image
+from props import draw_prop, sprite
 
 
 @dataclass
@@ -164,17 +165,15 @@ class Wildlife:
         for position, time in self.tracks:
             if elapsed - time < 7 and area.collidepoint(position):
                 x, y = Landscape.screen_point(position, area)
-                pygame.draw.ellipse(screen, (38, 37, 34), (x - 3, y, 4, 3))
-                pygame.draw.ellipse(screen, (38, 37, 34), (x + 2, y - 3, 3, 3))
+                draw_prop(screen, sprite("tracks", angle=90, opacity=55, width=9), (x, y))
         if self.lure is not None and elapsed < self.lure_until and area.collidepoint(self.lure):
             x, y = Landscape.screen_point(self.lure, area)
             offset = round((self.lure_until - elapsed) * 2)
-            pygame.draw.circle(screen, (119, 102, 82), (x, y - max(0, offset - 6)), 2)
+            draw_prop(screen, sprite("stone", width=7), (x, y - max(0, offset - 6)))
         for snare in self.snares:
             if area.collidepoint(snare.position):
                 x, y = Landscape.screen_point(snare.position, area)
-                for offset in (-6, 0, 6):
-                    pygame.draw.line(screen, (74, 57, 39), (x + offset - 7, y + 5), (x + offset + 6, y - 5), 2)
+                draw_prop(screen, sprite("snare"), (x, y), grounded=True)
 
     def draw_listening(self, screen, area, player, landscape, elapsed, charge):
         if charge < .62:

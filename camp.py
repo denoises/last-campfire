@@ -3,6 +3,7 @@ from dataclasses import dataclass
 import pygame
 
 from forest_rules import Landscape
+from props import draw_prop, sprite
 
 
 @dataclass
@@ -62,9 +63,6 @@ class Camp:
         if not self.reserve or not area.collidepoint(center):
             return
         x, y = Landscape.screen_point((center[0] + 61, center[1] + 33), area)
-        pygame.draw.ellipse(screen, (24, 20, 16), (x - 11, y - 4, 32, 17))
         for index, wood in enumerate(self.reserve):
-            offset = index * 4
-            color = (74, 65, 54) if wood.damp else (115, 76, 47)
-            pygame.draw.line(screen, (37, 23, 16), (x - 7, y + offset + 4), (x + 16, y + offset - 4), 5)
-            pygame.draw.line(screen, color, (x - 7, y + offset + 2), (x + 16, y + offset - 6), 2)
+            logs = sprite("logs", opacity=155 if wood.damp else 255)
+            draw_prop(screen, logs, (x + index * 7, y + index * 6), grounded=True)

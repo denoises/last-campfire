@@ -7,6 +7,7 @@ import pygame
 
 from fire import Fire
 from load_image import RENDER_DIVISOR, cache_owner_method
+from props import draw_prop, sprite
 
 
 @dataclass(frozen=True)
@@ -155,20 +156,14 @@ class Landscape:
             if remaining <= 0 or not area.collidepoint(position):
                 continue
             x, y = self.screen_point(position, area)
-            color = (round(26 + 25 * remaining), round(20 + 17 * remaining), 16)
             dx, dy = direction
-            pygame.draw.ellipse(screen, color, (x + dy * 3 - 3, y - dx * 3 - 2, 5, 4))
-            pygame.draw.ellipse(screen, color, (x - dy * 3 - 3, y + dx * 3 - 5, 5, 4))
+            rotation = (round(math.atan2(-dy, dx) * 4 / math.pi) * 45 + 90) % 360
+            opacity = 28 + round(remaining * 3) * 21
+            draw_prop(screen, sprite("tracks", angle=rotation, opacity=opacity), (x, y))
         for item in self.visible_finds(area):
-            x, y = self.screen_point(item.position, area)
             if item.kind == "branch":
-                pygame.draw.line(screen, (24, 18, 14), (x - 13, y + 6), (x + 12, y - 2), 5)
-                pygame.draw.line(screen, (104, 73, 47), (x - 12, y + 3), (x + 11, y - 5), 3)
-                pygame.draw.line(screen, (83, 56, 33), (x, y - 1), (x + 3, y - 9), 2)
-            else:
-                pygame.draw.ellipse(screen, (25, 24, 25), (x - 12, y - 6, 29, 15))
-                pygame.draw.polygon(screen, (88, 87, 83), [(x - 10, y), (x - 6, y - 14), (x + 3, y - 17), (x + 10, y - 5), (x + 8, y + 2)])
-                pygame.draw.line(screen, (139, 130, 105), (x - 5, y - 9), (x + 3, y - 12), 2)
+                name = "logs" if item.fuel > self.BRANCH_FUEL else "twig"
+                draw_prop(screen, sprite(name), self.screen_point(item.position, area), grounded=True)
 
     @staticmethod
     def screen_point(position, area):

@@ -10,6 +10,7 @@ from forest_rules import BOG, Landscape
 from load_image import RENDER_DIVISOR, WORLD_SIZE
 from map_generate import Board, Forest
 from person import Person
+from props import sprite
 from wildlife import Wildlife
 from wind import Wind
 
@@ -19,15 +20,6 @@ def foreground_canopy(image):
     canopy = image.copy()
     canopy.set_alpha(105)
     return canopy
-
-
-@lru_cache(maxsize=1)
-def resin_mark():
-    mark = pygame.Surface((12, 8), pygame.SRCALPHA).convert_alpha()
-    pygame.draw.ellipse(mark, (61, 37, 23, 205), (0, 2, 12, 6))
-    pygame.draw.ellipse(mark, (158, 100, 42, 195), (3, 1, 6, 4))
-    pygame.draw.circle(mark, (218, 155, 68, 180), (5, 2), 1)
-    return mark
 
 
 class Round:
@@ -304,9 +296,26 @@ class Round:
         self.wildlife.draw_tracks(screen, area, self.elapsed)
         if self.fire.RECT.colliderect(area):
             self.fire.draw(screen, self.elapsed, origin, light=self.scene_light, lit=self.heat > 0)
-        trees = sorted(self.forest.trees_in(area, canopy=True), key=lambda tree: tree.base[1])
         player_center = self.player.position
         body = pygame.Rect(round(player_center.x) - 36, round(player_center.y) - 104, 72, 104)
+        layers = []
+        for tree in self.forest.trees_in(area, canopy=True):
+            depth = tree.base[1]
+            image = tree.image
+            if depth > player_center.y and tree.rect.colliderect(body):
+                image = foreground_canopy(image)
+            destination = ((tree.rect.x - area.x) // RENDER_DIVISOR, (tree.rect.y - area.y) // RENDER_DIVISOR)
+            layers.append((depth, image, destination))
+            if tree.resin and player_center.distance_squared_to(tree.base) <= 380 ** 2:
+                x, y = Landscape.screen_point(tree.base, area)
+                mark = sprite("resin")
+                layers.append((depth, mark, mark.get_rect(midbottom=(x, y - 2))))
+        for item in self.landscape.visible_finds(area.inflate(120, 120)):
+            if item.kind == "cairn":
+                landmark = sprite("cairn")
+                point = Landscape.screen_point(item.position, area)
+                layers.append((item.position[1], landmark, landmark.get_rect(midbottom=point)))
+        layers.sort(key=lambda layer: layer[0])
         actors = [(player_center.y, None)]
         actors.extend((creature.position.y, creature) for creature in self.wildlife.creatures
                       if area.inflate(150, 150).collidepoint(creature.position))
@@ -314,17 +323,10 @@ class Round:
         cursor = 0
         for depth, creature in (*actors, (math.inf, None)):
             batch = []
-            while cursor < len(trees) and trees[cursor].base[1] <= depth:
-                tree = trees[cursor]
+            while cursor < len(layers) and layers[cursor][0] <= depth:
+                _, image, destination = layers[cursor]
                 cursor += 1
-                image = tree.image
-                if tree.base[1] > player_center.y and tree.rect.colliderect(body):
-                    image = foreground_canopy(image)
-                batch.append((image, ((tree.rect.x - area.x) // RENDER_DIVISOR,
-                                      (tree.rect.y - area.y) // RENDER_DIVISOR)))
-                if tree.resin and player_center.distance_squared_to(tree.base) <= 380 ** 2:
-                    x, y = Landscape.screen_point(tree.base, area)
-                    batch.append((resin_mark(), (x - 4, y - 11)))
+                batch.append((image, destination))
             screen.blits(batch, doreturn=False)
             if creature is not None:
                 self.wildlife.draw_creature(creature, screen, area)

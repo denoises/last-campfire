@@ -88,6 +88,7 @@ def main():
             atlases: ATLAS_PATH.as_posix(),
             ROOT / "image" / "wildlife": "image/wildlife",
             ROOT / "image" / "axeman.png": "image",
+            ROOT / "image" / "forest_props.png": "image",
             ROOT / "other" / "fonts": "other/fonts",
             audio: "other/sounds",
             ROOT / "bd" / "BD_for_axmans.db": "bd",

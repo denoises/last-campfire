@@ -8,6 +8,7 @@ import pygame
 from fire import Fire
 from forest_rules import BOG, STONES, THICKET, TRAIL
 from load_image import LOW_RES, RENDER_DIVISOR, cache_owner_method, load_image
+from props import draw_prop, sprite
 
 
 TILE_SIZE = 150
@@ -65,11 +66,8 @@ class Board:
                     tile.fill((21, 18, 12), special_flags=pygame.BLEND_RGB_ADD)
                 tile.fill(color, special_flags=pygame.BLEND_RGB_MULT)
             terrain_details[terrain] = surfaces
-        stone = pygame.Surface((24, 17), pygame.SRCALPHA).convert_alpha()
-        pygame.draw.ellipse(stone, (38, 42, 42), (0, 3, 24, 12))
-        pygame.draw.ellipse(stone, (87, 91, 81), (1, 1, 20, 11))
-        ripple = pygame.Surface((24, 10), pygame.SRCALPHA).convert_alpha()
-        pygame.draw.arc(ripple, (53, 71, 68, 190), (1, 1, 22, 8), 0.25, 2.9)
+        stone = sprite("stone")
+        ripple = sprite("ripple", opacity=125)
         return base, details, terrain_details, stone, ripple
 
     def make_chunk(self, cx, cy):
@@ -101,9 +99,9 @@ class Board:
                 terrain = self.landscape.terrain((px * RENDER_DIVISOR, py * RENDER_DIVISOR))
                 sx, sy = px - area.x, py - area.y
                 if terrain == STONES:
-                    surface.blit(self.stone, (sx - 11, sy - 8))
+                    draw_prop(surface, self.stone, (sx, sy))
                 elif terrain == BOG and seed % 5 < 2:
-                    surface.blit(self.ripple, (sx - 12, sy - 5))
+                    draw_prop(surface, self.ripple, (sx, sy))
         return surface
 
     def draw(self, screen, area):

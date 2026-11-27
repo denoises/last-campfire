@@ -134,6 +134,7 @@ class Tree:
     rect: pygame.Rect
     base: tuple[int, int]
     fuel: int
+    resin: bool
 
 
 class Forest:
@@ -173,7 +174,8 @@ class Forest:
                     continue
                 image, anchor_x, anchor_y, fuel = rng.choice(self.variants)
                 rect = pygame.Rect(base[0] - anchor_x, base[1] - anchor_y, image.get_width() * RENDER_DIVISOR, image.get_height() * RENDER_DIVISOR)
-                trees.append(Tree(image, rect, base, fuel))
+                resin = hash((self.seed, base[0], base[1], 73)) % 14 == 0
+                trees.append(Tree(image, rect, base, fuel, resin))
         return trees
 
     def trees_in(self, area, *, canopy=False):

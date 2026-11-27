@@ -5,7 +5,7 @@ import pygame
 from audio import sound
 from final_screen import Final, Scores
 from fire import Fire
-from load_image import RENDER_SIZE, ROOT, WORLD_SIZE, load_image
+from load_image import RENDER_SIZE, ROOT, WORLD_SIZE, atlas_page, load_image
 from start_screen_and_cursor import Menu, draw_text, game_font
 from survival import Round, foreground_canopy
 from timer import format_time
@@ -20,6 +20,8 @@ ACTION_KEYS = {
     pygame.KSCAN_E: pygame.K_e,
     pygame.KSCAN_F: pygame.K_f,
     pygame.KSCAN_Q: pygame.K_q,
+    pygame.KSCAN_B: pygame.K_b,
+    pygame.KSCAN_G: pygame.K_g,
 }
 
 
@@ -191,6 +193,10 @@ class Game:
         elif key == pygame.K_q and self.state == "playing":
             if self.round.cast_decoy() and self.action_channel and self.action_sound:
                 self.action_channel.play(self.action_sound)
+        elif key in (pygame.K_b, pygame.K_g) and self.state == "playing":
+            changed = self.round.bank_fire() if key == pygame.K_b else self.round.tend_supply()
+            if changed and self.action_channel and self.action_sound:
+                self.action_channel.play(self.action_sound)
 
     def update(self, dt):
         keys = pygame.key.get_pressed()
@@ -208,24 +214,28 @@ class Game:
         if self.fire_channel and self.fire_sound:
             player = self.round.player.position
             distance = player.distance_to(self.fire.CENTER)
-            volume = max(0, 1 - distance / 950) * (0.18 + 0.22 * self.round.heat / Round.MAX_HEAT)
+            volume = max(0, 1 - distance / 950) * (.13 + .27 * self.round.scene_light) if self.round.heat > 0 else 0.0
             pan = max(-1, min(1, (self.fire.CENTER[0] - player.x) / 450))
             target = pygame.Vector2(volume * (1 - max(0, pan)), volume * (1 + min(0, pan)))
             self.fire_mix = self.fire_mix.lerp(target, min(1, dt * 8))
             self.fire_channel.set_volume(*self.fire_mix)
-        if self.round.heat <= 0:
+        if self.round.over:
             self.finish_round()
 
     def draw_round(self):
         self.round.draw(self.scene)
-        self.light.draw(self.scene, self.round.heat / Round.MAX_HEAT)
-        origin = self.round.view.topleft
-        self.fire.draw_glow(self.scene, origin, self.round.heat / Round.MAX_HEAT)
+        self.light.draw(self.scene, self.round.visible_light)
+        view = self.round.view
+        origin = view.topleft
+        self.fire.draw_glow(self.scene, origin, self.round.visible_light if self.round.heat > 0 else 0)
         self.round.embers.draw(self.scene, origin, self.round.player.position, self.round.elapsed)
-        self.round.wind.draw(self.scene, origin, self.fire.CENTER, self.round.elapsed, self.round.heat / Round.MAX_HEAT)
-        self.round.landscape.draw_echoes(self.scene, self.round.view, self.round.elapsed)
+        self.round.wind.draw(self.scene, origin, self.fire.CENTER, self.round.elapsed, self.round.scene_light)
+        self.round.landscape.draw_echoes(self.scene, view, self.round.elapsed)
+        self.round.wildlife.draw_listening(
+            self.scene, view, self.round.player.position, self.round.landscape, self.round.elapsed, self.round.listening,
+        )
         pygame.draw.rect(self.scene, (32, 23, 19), (845, 14, 100, 32), border_radius=5)
-        draw_text(self.scene, self.font, format_time(self.round.elapsed), (895, 17), center=True)
+        draw_text(self.scene, self.font, format_time(self.round.elapsed), (895, 17), center=True, max_width=94)
 
         if self.state == "paused":
             pygame.draw.rect(self.scene, (32, 23, 19), (320, 212, 320, 105), border_radius=8)
@@ -288,6 +298,7 @@ def main():
         Game().run()
     finally:
         load_image.cache_clear()
+        atlas_page.cache_clear()
         foreground_canopy.cache_clear()
         pygame.quit()
 

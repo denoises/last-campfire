@@ -9,6 +9,7 @@ from load_image import RENDER_DIVISOR
 class Beacon:
     position: tuple[float, float]
     placed_at: float
+    expires_at: float
 
 
 class Embers:
@@ -22,6 +23,7 @@ class Embers:
 
     def __init__(self):
         self.held_until = 0.0
+        self.replant_limit = None
         self.beacons = []
         self.glows = []
         for level in range(1, 9):
@@ -39,29 +41,46 @@ class Embers:
 
     def take(self, elapsed):
         self.held_until = elapsed + self.HELD_SECONDS
+        self.replant_limit = None
+
+    def recover(self, position, elapsed):
+        closest = min(
+            (beacon for beacon in self.beacons if beacon.expires_at > elapsed),
+            key=lambda beacon: position.distance_squared_to(beacon.position),
+            default=None,
+        )
+        if closest is None or position.distance_squared_to(closest.position) > 80 ** 2:
+            return False
+        self.beacons.remove(closest)
+        self.replant_limit = closest.expires_at
+        self.held_until = min(elapsed + self.HELD_SECONDS, closest.expires_at)
+        return True
 
     def place(self, position, elapsed):
         self.held_until = 0.0
         if len(self.beacons) >= self.MAX_BEACONS:
             self.beacons.pop(0)
-        self.beacons.append(Beacon(tuple(position), elapsed))
+        expires = min(elapsed + self.BEACON_SECONDS, self.replant_limit) if self.replant_limit is not None else elapsed + self.BEACON_SECONDS
+        self.beacons.append(Beacon(tuple(position), elapsed, expires))
+        self.replant_limit = None
 
     def update(self, elapsed):
         self.beacons[:] = [
-            beacon for beacon in self.beacons if elapsed - beacon.placed_at < self.BEACON_SECONDS
+            beacon for beacon in self.beacons if elapsed < beacon.expires_at
         ]
 
     def warms(self, position, elapsed):
         point = pygame.Vector2(position)
         return any(
             elapsed - beacon.placed_at >= self.WARMUP_SECONDS
+            and elapsed < beacon.expires_at
             and point.distance_squared_to(beacon.position) <= self.WARM_RADIUS ** 2
             for beacon in self.beacons
         )
 
     def draw(self, screen, origin, player, elapsed):
         for beacon in self.beacons:
-            left = 1 - (elapsed - beacon.placed_at) / self.BEACON_SECONDS
+            left = (beacon.expires_at - elapsed) / self.BEACON_SECONDS
             self.draw_ember(screen, origin, beacon.position, left)
         if self.holding(elapsed):
             left = (self.held_until - elapsed) / self.HELD_SECONDS

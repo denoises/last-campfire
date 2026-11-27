@@ -29,6 +29,7 @@ class Find:
     position: tuple[int, int]
     fuel: int = 0
     damp: bool = False
+    resin: bool = False
 
 
 class Landscape:
@@ -81,9 +82,9 @@ class Landscape:
                     yield item
         yield from (item for item in self.dropped if item not in self.collected and area.collidepoint(item.position))
 
-    def drop_fuel(self, position, fuel, damp):
+    def drop_fuel(self, position, fuel, damp, resin=False):
         point = (round(position[0]), round(position[1]))
-        item = Find("branch", point, fuel, damp)
+        item = Find("branch", point, fuel, damp, resin)
         self.collected.discard(item)
         if item not in self.dropped:
             self.dropped.append(item)

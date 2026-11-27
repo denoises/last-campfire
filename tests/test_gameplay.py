@@ -3,12 +3,15 @@ import random
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
 os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
 
 import pygame
 
+import load_image
+from build_windows import create_pages
 from final_screen import Scores
 from forest_rules import BOG, OPEN, STONES, THICKET, TRAIL
 from load_image import RENDER_SIZE
@@ -194,6 +197,83 @@ class GameplayTests(unittest.TestCase):
         self.assertEqual(game.frame_limit, 30)
         game.handle_event(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_F8))
         self.assertEqual(game.frame_limit, 60)
+
+    def test_banked_coals_and_emergency_rekindling(self):
+        current = self.round
+        current.player.position = self.near_fire.copy()
+        self.assertTrue(current.bank_fire())
+        current.update(1, pygame.Vector2())
+        self.assertGreater(current.heat, 970)
+        self.assertLess(current.scene_light, .6)
+        self.assertTrue(current.handle_ember())
+        current.heat = 1
+        current.update(.10, pygame.Vector2())
+        self.assertEqual(current.heat, 0)
+        self.assertFalse(current.over)
+        current.update(.20, pygame.Vector2(1, 0))
+        self.assertTrue(current.handle_ember())
+        self.assertEqual(current.heat, current.camp.REKINDLE_HEAT)
+        current.embers.take(current.elapsed)
+        current.heat = 1
+        current.update(.10, pygame.Vector2())
+        self.assertTrue(current.over)
+
+    def test_reserve_drying_and_resin_flare(self):
+        current = self.round
+        current.player.position = self.near_fire.copy()
+        current.player.carrying = True
+        current.carried_fuel, current.carried_damp, current.carried_resin = 180, True, True
+        self.assertTrue(current.tend_supply())
+        self.assertFalse(current.player.carrying)
+        current.update(9.1, pygame.Vector2())
+        self.assertTrue(current.tend_supply())
+        self.assertEqual(current.carried_fuel, 180)
+        self.assertFalse(current.carried_damp)
+        self.assertTrue(current.carried_resin)
+        self.assertTrue(current.interact())
+        self.assertGreater(current.camp.flare_until, current.elapsed)
+
+    def test_ember_recovery_keeps_expiry_and_snare_stops_creature(self):
+        current = self.round
+        current.player.position.update(-1400, -1600)
+        current.embers.take(current.elapsed)
+        self.assertTrue(current.handle_ember())
+        original_expiry = current.embers.beacons[0].expires_at
+        current.update(3, pygame.Vector2())
+        self.assertTrue(current.handle_ember())
+        self.assertTrue(current.handle_ember())
+        self.assertEqual(current.embers.beacons[0].expires_at, original_expiry)
+        current.embers.beacons.clear()
+        current.player.carrying = True
+        current.player.cargo = "branch"
+        current.carried_fuel = current.landscape.BRANCH_FUEL
+        self.assertTrue(current.tend_supply())
+        self.assertFalse(current.player.carrying)
+        origin = current.player.position + (10, 0)
+        creature = Creature("stalker", origin.copy(), origin.copy(), pygame.Vector2(-1, 0))
+        current.wildlife.creatures.append(creature)
+        current.update(.05, pygame.Vector2())
+        self.assertGreater(creature.trapped_until, current.elapsed)
+        self.assertFalse(current.wildlife.snares)
+        current.update(.7, pygame.Vector2(), crouch=True)
+        self.assertGreaterEqual(current.listening, .62)
+
+    def test_generated_atlas_matches_source_frames(self):
+        source = load_image.ROOT / "image/low_settings/person/right up"
+        originals = [source / f"right_up{number:04d}.png" for number in range(1, 14, 2)]
+        size = (200, 200)
+        with tempfile.TemporaryDirectory() as directory:
+            destination = Path(directory)
+            create_pages(destination / load_image.ATLAS_PATH / "person" / "right up", originals, size)
+            load_image.atlas_page.cache_clear()
+            try:
+                with patch.object(load_image, "ROOT", destination):
+                    for slot, source_path in enumerate(originals):
+                        actual = load_image.animation_frame("person", "right up", slot, size, source_path)
+                        expected = pygame.transform.scale(pygame.image.load(source_path).convert_alpha(), size)
+                        self.assertEqual(pygame.image.tobytes(actual, "RGBA"), pygame.image.tobytes(expected, "RGBA"))
+            finally:
+                load_image.atlas_page.cache_clear()
 
     def test_score_save_and_restart(self):
         game = self.game

@@ -1,66 +1,67 @@
-import pygame
 import os
-import sys
-import random
 import sqlite3
+from contextlib import closing
+from pathlib import Path
 
-pygame.init()
-size = width, height = 1920, 1080
-screen = pygame.display.set_mode(size)
-all_sprites = pygame.sprite.Group()
-horizontal_borders = pygame.sprite.Group()
-vertical_borders = pygame.sprite.Group()
-clock = pygame.time.Clock()
+import pygame
+
+from load_image import ROOT
+from start_screen_and_cursor import draw_text
+from timer import format_time, parse_time
+
+
+class Scores:
+    def __init__(self, path=None, legacy=ROOT / "bd" / "BD_for_axmans.db"):
+        if path is None:
+            data_dir = os.environ.get("LOCALAPPDATA") or os.environ.get("XDG_DATA_HOME")
+            base = Path(data_dir) if data_dir else Path.home() / ".local" / "share"
+            path = base / "Last Campfire" / "scores.db"
+        self.path = path
+        self.legacy = legacy
+
+    def legacy_rows(self):
+        try:
+            uri = self.legacy.resolve().as_uri() + "?mode=ro"
+            with closing(sqlite3.connect(uri, uri=True)) as db:
+                rows = db.execute("SELECT name, time FROM players_score").fetchall()
+        except sqlite3.Error:
+            return []
+        results = []
+        for name, value in rows:
+            elapsed = parse_time(value)
+            if elapsed is not None:
+                results.append(((name or "Лесоруб").strip()[:24] or "Лесоруб", round(elapsed * 1000)))
+        return results
+
+    def record(self, nickname, elapsed):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("CREATE TABLE IF NOT EXISTS results (name TEXT NOT NULL, elapsed_ms INTEGER NOT NULL)")
+            if db.execute("PRAGMA user_version").fetchone()[0] == 0:
+                db.executemany("INSERT INTO results VALUES (?, ?)", self.legacy_rows())
+                db.execute("PRAGMA user_version = 1")
+            db.execute("INSERT INTO results VALUES (?, ?)", (nickname, round(elapsed * 1000)))
+            return db.execute(
+                "SELECT name, elapsed_ms FROM results ORDER BY elapsed_ms DESC, rowid ASC LIMIT 8"
+            ).fetchall()
 
 
 class Final:
     def __init__(self):
-        con = sqlite3.connect('bd/BD_for_axmans.db')
-        cursor = con.cursor()
-        f = cursor.execute(f"""SELECT name, time FROM players_score""")
+        self.title = pygame.font.Font(None, 94)
+        self.body = pygame.font.Font(None, 42)
+        self.small = pygame.font.Font(None, 34)
 
-        self.bdrez = f.fetchall()
-        print(str(self.bdrez))
-        sp = []
-        con.commit()
-        con.close()
-
-        self.my_font = pygame.font.SysFont(None, 30)
-
-        self.y = 50
-        self.x = 50
-        for i in range(len(self.bdrez)):
-            self.out = str(self.bdrez[i])
-            text_surface = self.my_font.render(self.out, False, (255, 255, 255))
-            screen.blit(text_surface, (self.x, self.y))
-            self.y += 35
-
-            self.rest = 'Перезапуск - R'
-            text_surface_rest = self.my_font.render(self.rest, False, (255, 255, 255))
-            screen.blit(text_surface_rest, (1650, 30))
-
-            if self.y >= 900:
-                self.x += 300
-                self.y = 50
-
-
-def main():
-    pygame.init()
-    screen = pygame.display.set_mode((1920, 1080))
-    clock = pygame.time.Clock()
-
-    while True:
-        for e in pygame.event.get():
-            if e.type == pygame.QUIT:
-                return
-
-        screen.fill(pygame.Color((100, 100, 100)))
-        Final()
-
-        pygame.display.flip()
-        clock.tick(60)
-    pygame.quit()
-
-
-if __name__ == '__main__':
-    main()
+    def draw(self, screen, elapsed, scores, save_failed):
+        screen.fill((26, 20, 18))
+        draw_text(screen, self.title, "Костёр погас", (960, 112), center=True)
+        draw_text(screen, self.body, f"Ты продержался {format_time(elapsed)}", (960, 221), center=True)
+        draw_text(screen, self.body, "Таблица рекордов", (960, 335), center=True, color=(255, 183, 108))
+        if save_failed:
+            draw_text(screen, self.small, "Не удалось сохранить результат.", (960, 405), center=True)
+        for rank, (nickname, milliseconds) in enumerate(scores, 1):
+            y = 406 + (rank - 1) * 48
+            draw_text(screen, self.small, f"{rank}.  {nickname}", (656, y))
+            draw_text(screen, self.small, format_time(milliseconds / 1000), (1110, y))
+        draw_text(screen, self.body, "Enter / R: сыграть снова    Esc: в меню", (960, 906), center=True)

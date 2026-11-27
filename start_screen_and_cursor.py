@@ -1,57 +1,28 @@
 import pygame
-import os
-import sys
-import random
-from load_image import load_image
 
-size = width, height = 1920, 1080
-screen = pygame.display.set_mode(size)
-all_sprites = pygame.sprite.Group()
-horizontal_borders = pygame.sprite.Group()
-vertical_borders = pygame.sprite.Group()
-clock = pygame.time.Clock()
+def draw_text(screen, font, text, position, *, center=False, color=(246, 233, 216)):
+    image = font.render(text, True, color)
+    rect = image.get_rect(midtop=position) if center else image.get_rect(topleft=position)
+    screen.blit(image, rect)
 
 
-def terminate():
-    pygame.quit()
-    sys.exit()
+class Menu:
+    def __init__(self, background):
+        self.background = background
+        self.panel = pygame.Surface((760, 540), pygame.SRCALPHA)
+        self.panel.fill((25, 18, 15, 235))
+        self.title = pygame.font.Font(None, 96)
+        self.body = pygame.font.Font(None, 38)
+        self.small = pygame.font.Font(None, 32)
 
-
-# Стартовое окно
-def start_screen():
-    intro_text = ("Ваша цель - выжить в этом лесу",
-                  '(Нажмите любую кнопку чтобы начать игру)', ""
-                  )
-
-    fon = pygame.transform.scale(load_image('image/axeman.png'), (1920, 1080))
-    screen.blit(fon, (0, 0))
-    font = pygame.font.Font(None, 30)
-    text_coord = 50
-    for line in intro_text:
-        string_rendered = font.render(line, 1, pygame.Color('white'))
-        intro_rect = string_rendered.get_rect()
-        text_coord += 10
-        intro_rect.top = text_coord
-        intro_rect.x = 10
-        text_coord += intro_rect.height
-        screen.blit(string_rendered, intro_rect)
-
-    while True:
-        for event in pygame.event.get():
-            if event.type == pygame.QUIT:
-                terminate()
-            elif event.type == pygame.KEYDOWN or \
-                    event.type == pygame.MOUSEBUTTONDOWN:
-                return  # начинаем игру
-        pygame.display.flip()
-
-
-def cursor():  # курсор
-    image_cursor = load_image('image/navigate.png')
-    image_cur = pygame.transform.scale(image_cursor, (25, 25))
-    cursor = pygame.sprite.Sprite()
-    cursor.image = image_cur
-    cursor.rect = cursor.image.get_rect()
-    all_sprites = pygame.sprite.Group()
-    all_sprites.add(cursor)
-    pygame.mouse.set_visible(False)
+    def draw(self, screen, nickname):
+        screen.blit(self.background, (0, 0))
+        screen.blit(self.panel, (78, 76))
+        draw_text(screen, self.title, "Последний костёр", (120, 121))
+        draw_text(screen, self.body, "Поддерживай огонь, пока есть дрова.", (120, 238))
+        draw_text(screen, self.small, "Стрелки / WASD: идти    Пробел: взять или подбросить", (120, 309))
+        draw_text(screen, self.small, "P: пауза    R: начать заново    Esc: в меню", (120, 354))
+        draw_text(screen, self.small, "Имя игрока", (120, 429))
+        pygame.draw.rect(screen, (58, 41, 33), (120, 466, 510, 45), border_radius=6)
+        draw_text(screen, self.body, nickname or "Лесоруб", (134, 472))
+        draw_text(screen, self.body, "Enter — начать игру", (120, 545), color=(255, 183, 108))

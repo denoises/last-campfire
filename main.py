@@ -28,6 +28,7 @@ class Round:
         self.player = Person((1005, 735))
         self.heat = self.MAX_HEAT
         self.elapsed = 0.0
+        self.pending_tree = None
         self.scenery = board.surface.copy()
         self.rebuild_scenery()
 
@@ -42,15 +43,14 @@ class Round:
         if self.player.carrying:
             if not self.fire.can_refuel(self.player.position):
                 return False
-            self.player.start_action("throw")
+            self.player.start_action("throw", pygame.Vector2(self.fire.CENTER))
             self.heat = min(self.MAX_HEAT, self.heat + self.FUEL_HEAT)
         else:
             tree = self.forest.nearby_tree(self.player.position)
             if tree is None:
                 return False
-            self.forest.trees.remove(tree)
-            self.rebuild_scenery()
-            self.player.start_action("take")
+            self.pending_tree = tree
+            self.player.start_action("take", pygame.Vector2(tree.base))
         return True
 
     def update(self, dt, movement):
@@ -58,6 +58,18 @@ class Round:
         self.elapsed += dt
         self.heat = max(0.0, self.heat - dt * self.HEAT_LOSS)
         self.player.update(dt, movement, self.forest.BOUNDS)
+        if self.pending_tree is not None and self.player.carrying:
+            self.forest.trees.remove(self.pending_tree)
+            self.pending_tree = None
+            self.rebuild_scenery()
+
+    def interaction_target(self):
+        if self.player.action:
+            return None
+        if self.player.carrying:
+            return self.fire.CENTER if self.fire.can_refuel(self.player.position) else None
+        tree = self.forest.nearby_tree(self.player.position)
+        return tree.base if tree is not None else None
 
     def draw(self, screen):
         screen.blit(self.scenery, (0, 0))
@@ -70,6 +82,12 @@ class Round:
         else:
             self.draw_layers(screen, player_rect, (player_layer,))
             self.draw_layers(screen, self.fire.RECT, (fire_layer,))
+        target = self.interaction_target()
+        if target is not None:
+            marker = pygame.Rect(0, 0, 48, 22)
+            marker.center = target
+            pygame.draw.ellipse(screen, (34, 24, 20), marker.inflate(6, 6), 4)
+            pygame.draw.ellipse(screen, (255, 190, 108), marker, 3)
 
     def draw_fire(self, screen):
         self.fire.draw(screen, self.elapsed)

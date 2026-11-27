@@ -18,6 +18,12 @@ class Person:
         self.action = None
         self.action_time = 0.0
 
+    def face(self, offset):
+        if abs(offset.x) >= abs(offset.y):
+            self.direction = "right" if offset.x > 0 else "left"
+        else:
+            self.direction = "down" if offset.y > 0 else "up"
+
     def update(self, dt, movement, bounds):
         if self.action:
             self.action_time += dt
@@ -30,17 +36,17 @@ class Person:
             self.walk_time = 0.0
             return
 
-        if abs(movement.x) >= abs(movement.y):
-            self.direction = "right" if movement.x > 0 else "left"
-        else:
-            self.direction = "down" if movement.y > 0 else "up"
+        self.face(movement)
         old_position = self.position.copy()
         self.position += movement.normalize() * self.SPEED * dt
         self.position.x = max(bounds.left, min(self.position.x, bounds.right))
         self.position.y = max(bounds.top, min(self.position.y, bounds.bottom))
         self.walk_time = (self.walk_time + dt) % self.WALK_PERIOD if self.position != old_position else 0.0
 
-    def start_action(self, action):
+    def start_action(self, action, target):
+        offset = target - self.position
+        if offset:
+            self.face(offset)
         self.action = action
         self.action_time = 0.0
 

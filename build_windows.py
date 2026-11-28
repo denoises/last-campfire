@@ -96,7 +96,7 @@ def main():
         }
         options = [
             "--onefile", "--windowed", "--noupx", "--noconfirm",
-            "--name", "Last-Campfire-Windows-x64",
+            "--name", "Axeman-Windows-x64",
             "--icon", str(ROOT / "other" / "axeman.ico"),
             "--distpath", str(args.output.resolve()),
             "--workpath", str(working / "work"), "--specpath", str(working),

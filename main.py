@@ -12,7 +12,7 @@ from timer import format_time
 from weather import Light
 
 
-TITLE = "Последний костёр"
+TITLE = "Axeman"
 DEFAULT_NICKNAME = "Лесоруб"
 ACTION_KEYS = {
     pygame.KSCAN_R: pygame.K_r,

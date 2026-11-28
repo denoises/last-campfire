@@ -104,15 +104,14 @@ class Board:
                     draw_prop(surface, self.ripple, (sx, sy))
         return surface
 
-    def draw(self, screen, area):
+    def frame_chunks(self, area):
         visible = tuple(chunk_positions(area))
-        screen.blits(
-            (
-                (self.chunk(x, y), (x * CHUNK_PIXELS - area.x // RENDER_DIVISOR, y * CHUNK_PIXELS - area.y // RENDER_DIVISOR))
-                for x, y in visible
-            ),
-            doreturn=False,
-        )
+        offsets = (area.x // RENDER_DIVISOR, area.y // RENDER_DIVISOR)
+        chunks = [
+            ((x, y), self.chunk(x, y), pygame.Rect(x * CHUNK_PIXELS - offsets[0], y * CHUNK_PIXELS - offsets[1],
+                                                  CHUNK_PIXELS, CHUNK_PIXELS))
+            for x, y in visible
+        ]
         nearby = tuple(chunk_positions(area.inflate(280, 280)))
         if nearby != self.prefetch_area:
             pending = set(self.pending_chunks)
@@ -124,6 +123,7 @@ class Board:
             if tile not in visible:
                 self.chunk(*tile)
                 break
+        return chunks
 
 
 @dataclass

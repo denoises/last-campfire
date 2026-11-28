@@ -51,6 +51,32 @@ class GameplayTests(unittest.TestCase):
             board.chunk(x, 0)
         self.assertLessEqual(board.chunk.cache_info().currsize, 40)
 
+    def test_cached_forest_matches_full_render(self):
+        current = self.round
+        screen = pygame.Surface(RENDER_SIZE).convert()
+        current.camp.stash(150, True, "tree", False, 0)
+        current.chill = 5
+        current.landscape.step(current.player.position, (1, 0), 0)
+        for offset, age in (((-45, 15), .4), ((35, -22), 1.2)):
+            point = current.player.position + offset
+            current.wildlife.creatures.append(Creature("stalker", point, point.copy(), pygame.Vector2(1, 0), age=age))
+        current.draw(screen)
+        full = pygame.image.tobytes(screen, "RGB")
+        for _ in range(26):
+            current.draw(screen)
+        self.assertEqual(pygame.image.tobytes(screen, "RGB"), full)
+        self.assertLessEqual(len(current.scenery.chunks), current.scenery.LIMIT)
+        tree = next(current.forest.trees_in(current.view, canopy=True))
+        current.pending_tree = tree
+        current.player.carrying = True
+        current.update(.02, pygame.Vector2())
+        self.assertIn(tree.base, current.forest.removed)
+        current.draw(screen)
+        updated = pygame.image.tobytes(screen, "RGB")
+        for _ in range(12):
+            current.draw(screen)
+        self.assertEqual(pygame.image.tobytes(screen, "RGB"), updated)
+
     def test_diagonal_assets_camera_and_campfire_collision(self):
         current = self.round
         screen = pygame.Surface(RENDER_SIZE)

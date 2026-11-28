@@ -11,6 +11,13 @@ from load_image import load_image
 from props import draw_prop, sprite
 
 
+@lru_cache(maxsize=24)
+def faded_creature(image, opacity):
+    result = image.copy()
+    result.set_alpha(opacity)
+    return result
+
+
 @dataclass
 class Creature:
     kind: str
@@ -236,5 +243,6 @@ class Wildlife:
         facing_left = creature.heading.x < 0 if creature.facing_left is None else creature.facing_left
         sprite = self.sprites[creature.kind][frame][int(facing_left)]
         opacity = min(255, round(creature.age * 155))
-        sprite.set_alpha(opacity)
+        if opacity < 255:
+            sprite = faded_creature(sprite, opacity)
         screen.blit(sprite, (x - sprite.get_width() // 2, y - 51), special_flags=pygame.BLEND_ALPHA_SDL2)

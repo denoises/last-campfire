@@ -8,9 +8,10 @@ from camp import Camp
 from embers import Embers
 from forest_rules import BOG, Landscape
 from load_image import RENDER_DIVISOR, WORLD_SIZE
-from map_generate import Board, Forest
+from map_generate import CHUNK_SIZE, Board, Forest, chunk_positions
 from person import Person
 from props import sprite
+from scene_cache import BlitList, SceneryCache
 from wildlife import Wildlife
 from wind import Wind
 
@@ -32,6 +33,8 @@ class Round:
         self.board = Board(seed, self.landscape)
         self.fire = fire
         self.forest = Forest(seed, self.landscape)
+        self.scenery = SceneryCache()
+        self.scenery_region = None
         self.player = Person((1005, 735))
         self.camera = self.player.position.copy()
         self.heat = self.MAX_HEAT
@@ -122,6 +125,8 @@ class Round:
         return self.investigate() or self.handle_ember() or self.cast_decoy()
 
     def release_cached_world(self):
+        self.scenery.clear()
+        self.scenery_region = None
         self.board.chunk.cache_clear()
         self.forest.chunk.cache_clear()
         self.landscape.find_cell.cache_clear()
@@ -267,6 +272,8 @@ class Round:
             if self.embers.warms(self.pending_tree.base, self.elapsed):
                 self.carried_fuel += self.embers.FUEL_BONUS
             self.forest.remove(self.pending_tree)
+            self.scenery.forget(chunk_positions(self.pending_tree.rect))
+            self.scenery_region = None
             self.pending_tree = None
         if self.pending_find is not None and self.player.carrying:
             if self.pending_find.kind == "cairn":
@@ -303,56 +310,112 @@ class Round:
                        round(self.camera.y / RENDER_DIVISOR) * RENDER_DIVISOR)
         return area
 
-    def draw(self, screen):
-        area = self.view
-        origin = area.topleft
-        self.board.draw(screen, area)
-        self.landscape.draw(screen, area, self.elapsed)
-        self.camp.draw(screen, area, self.fire.CENTER)
-        self.wildlife.draw_tracks(screen, area, self.elapsed)
-        if self.fire.RECT.colliderect(area):
-            self.fire.draw(screen, self.elapsed, origin, light=self.scene_light, lit=self.heat > 0)
-        player_center = self.player.position
-        body = pygame.Rect(round(player_center.x) - 36, round(player_center.y) - 104, 72, 104)
+    def scenery_layers(self, area):
         layers = []
         for tree in self.forest.trees_in(area, canopy=True):
-            depth = tree.base[1]
-            image = tree.image
-            if depth > player_center.y and tree.rect.colliderect(body):
-                image = foreground_canopy(image)
             x, y = tree.draw_offset
             destination = ((tree.rect.x - area.x) // RENDER_DIVISOR + x,
                            (tree.rect.y - area.y) // RENDER_DIVISOR + y)
-            layers.append((depth, image, destination))
-            if tree.resin and player_center.distance_squared_to(tree.base) <= 380 ** 2:
-                x, y = Landscape.screen_point(tree.base, area)
-                mark = sprite("resin")
-                layers.append((depth, mark, mark.get_rect(midbottom=(x, y - 2))))
+            layers.append((tree.base[1], tree.image, tree.image.get_rect(topleft=destination), tree))
         for item in self.landscape.visible_finds(area.inflate(120, 120)):
             if item.kind == "cairn":
                 landmark = sprite("cairn")
                 point = Landscape.screen_point(item.position, area)
-                layers.append((item.position[1], landmark, landmark.get_rect(midbottom=point)))
+                layers.append((item.position[1], landmark, landmark.get_rect(midbottom=point), None))
         layers.sort(key=lambda layer: layer[0])
+        return layers
+
+    def build_scenery(self, key, ground):
+        x, y = key
+        area = pygame.Rect(x * CHUNK_SIZE, y * CHUNK_SIZE, CHUNK_SIZE, CHUNK_SIZE)
+        image = ground.copy()
+        image.blits(((sprite_image, rect) for _, sprite_image, rect, _ in self.scenery_layers(area)), doreturn=False)
+        self.scenery.put(key, image)
+
+    def view_layers(self, area, chunks):
+        left, top = chunks[0][0]
+        right, bottom = chunks[-1][0]
+        region = pygame.Rect(left * CHUNK_SIZE, top * CHUNK_SIZE,
+                             (right - left + 1) * CHUNK_SIZE, (bottom - top + 1) * CHUNK_SIZE)
+        if region != self.scenery_region:
+            self.scenery_region = region
+            self.sorted_scenery = self.scenery_layers(region)
+        x = (area.x - region.x) // RENDER_DIVISOR
+        y = (area.y - region.y) // RENDER_DIVISOR
+        visible = pygame.Rect(x, y, area.w // RENDER_DIVISOR, area.h // RENDER_DIVISOR)
+        return [(depth, image, rect.move(-x, -y), tree)
+                for depth, image, rect, tree in self.sorted_scenery if visible.colliderect(rect)]
+
+    def draw(self, screen):
+        area = self.view
+        origin = area.topleft
+        chunks = self.board.frame_chunks(area)
+        ground = [(image, rect) for _, image, rect in chunks]
+        scenery = []
+        missing = None
+        for key, image, rect in chunks:
+            cached = self.scenery.get(key)
+            if cached is None:
+                if missing is None:
+                    missing = (key, image)
+            else:
+                scenery.append((cached, rect))
+
+        ground_items = BlitList()
+        self.landscape.draw(ground_items, area, self.elapsed)
+        self.camp.draw(ground_items, area, self.fire.CENTER)
+        self.wildlife.draw_tracks(ground_items, area, self.elapsed)
+        if self.fire.RECT.colliderect(area):
+            self.fire.draw(ground_items, self.elapsed, origin, light=self.scene_light, lit=self.heat > 0)
+        operations = ground_items.items.copy()
+        dirty = [item[1] for item in operations]
+
+        player_center = self.player.position
+        body = pygame.Rect(round(player_center.x) - 36, round(player_center.y) - 104, 72, 104)
+        layers = self.view_layers(area, chunks)
+        actor_area = area.inflate(150, 150)
         actors = [(player_center.y, None)]
         actors.extend((creature.position.y, creature) for creature in self.wildlife.creatures
-                      if area.inflate(150, 150).collidepoint(creature.position))
+                      if actor_area.collidepoint(creature.position))
         actors.sort(key=lambda item: item[0])
         cursor = 0
         for depth, creature in (*actors, (math.inf, None)):
-            batch = []
             while cursor < len(layers) and layers[cursor][0] <= depth:
-                _, image, destination = layers[cursor]
+                depth_y, image, destination, tree = layers[cursor]
                 cursor += 1
-                batch.append((image, destination))
-            screen.blits(batch, doreturn=False)
+                if tree is not None and depth_y > player_center.y and tree.rect.colliderect(body):
+                    image = foreground_canopy(image)
+                    dirty.append(destination)
+                operations.append((image, destination))
+                if tree is not None and tree.resin and player_center.distance_squared_to(tree.base) <= 380 ** 2:
+                    x, y = Landscape.screen_point(tree.base, area)
+                    mark = sprite("resin")
+                    rect = mark.get_rect(midbottom=(x, y - 2))
+                    operations.append((mark, rect))
+                    dirty.append(rect)
+            actor = BlitList()
             if creature is not None:
-                self.wildlife.draw_creature(creature, screen, area)
+                self.wildlife.draw_creature(creature, actor, area)
             elif depth != math.inf:
-                self.player.draw(screen, origin)
+                self.player.draw(actor, origin)
                 if self.chill > 0:
                     x, y = Landscape.screen_point(player_center, area)
                     phase = self.elapsed * 2 % 1
-                    pygame.draw.circle(screen, (82, 95, 97), (x + 9, y - 29 - round(phase * 9)), 2)
+                    actor.blit(self.breath(), (x + 7, y - 31 - round(phase * 9)))
+            operations.extend(actor.items)
+            dirty.extend(item[1] for item in actor.items)
 
+        self.scenery.draw(screen, ground, scenery if missing is None else None, operations, dirty)
+        if missing is not None:
+            self.build_scenery(*missing)
+        else:
+            upcoming = next((key for key in self.board.prefetch_area if key not in self.scenery.chunks), None)
+            if upcoming is not None:
+                self.build_scenery(upcoming, self.board.chunk(*upcoming))
 
+    @staticmethod
+    @lru_cache(maxsize=1)
+    def breath():
+        image = pygame.Surface((5, 5), pygame.SRCALPHA).convert_alpha()
+        pygame.draw.circle(image, (82, 95, 97), (2, 2), 2)
+        return image

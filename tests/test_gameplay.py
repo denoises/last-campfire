@@ -222,6 +222,8 @@ class GameplayTests(unittest.TestCase):
         game.handle_event(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_F8))
         self.assertEqual(game.frame_limit, 30)
         game.handle_event(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_F8))
+        self.assertEqual(game.frame_limit, 120)
+        game.handle_event(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_F8))
         self.assertEqual(game.frame_limit, 60)
 
     def test_banked_coals_and_emergency_rekindling(self):

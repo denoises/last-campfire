@@ -1,6 +1,7 @@
 import pygame
 
 from load_image import RENDER_SIZE
+from native_lighting import apply_kernel, load_kernel
 
 
 class Light:
@@ -16,6 +17,7 @@ class Light:
         self.mask_pixels = bytearray((4, 5, 12, 0)) * (width * height)
         self.current_level = None
         self.vignette = pygame.Surface(RENDER_SIZE, pygame.SRCALPHA).convert_alpha()
+        self.kernel = load_kernel()
 
     def draw(self, screen, heat_fraction):
         dark = 1 - max(0, min(1, heat_fraction))
@@ -36,4 +38,5 @@ class Light:
             mask = pygame.image.frombytes(bytes(self.mask_pixels), self.MASK_SIZE, "RGBA").convert_alpha()
             pygame.transform.smoothscale(mask, RENDER_SIZE, self.vignette)
             self.current_level = level
-        screen.blit(self.vignette, (0, 0), special_flags=pygame.BLEND_ALPHA_SDL2)
+        if self.kernel is None or not apply_kernel(self.kernel, screen, self.vignette):
+            screen.blit(self.vignette, (0, 0), special_flags=pygame.BLEND_ALPHA_SDL2)

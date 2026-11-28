@@ -20,6 +20,7 @@ ACTION_KEYS = {
     pygame.KSCAN_E: pygame.K_e,
 }
 SECONDARY_HOLD_MS = 425
+FRAME_LIMITS = {60: 30, 30: 120, 120: 60}
 
 
 class Game:
@@ -190,7 +191,7 @@ class Game:
         key = ACTION_KEYS.get(scan, event.key)
 
         if key == pygame.K_F8:
-            self.frame_limit = 30 if self.frame_limit == 60 else 60
+            self.frame_limit = FRAME_LIMITS[self.frame_limit]
         elif key == pygame.K_ESCAPE:
             self.change_state("menu")
         elif self.state == "menu":

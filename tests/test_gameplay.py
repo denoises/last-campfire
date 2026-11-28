@@ -13,7 +13,7 @@ import pygame
 import load_image
 from build_windows import create_pages
 from final_screen import Scores
-from forest_rules import BOG, OPEN, STONES, THICKET, TRAIL
+from forest_rules import BOG, OPEN, STONES, THICKET, TRAIL, Find
 from fps_display import FpsDisplay
 from load_image import RENDER_SIZE
 from main import Game, Round
@@ -177,7 +177,7 @@ class GameplayTests(unittest.TestCase):
         current.update(.05, pygame.Vector2())
         self.assertFalse(current.player.carrying)
         self.assertEqual(current.landscape.dropped[0].fuel, 213)
-        self.assertTrue(current.interact())
+        self.assertTrue(current.secondary(False))
         current.update(.25, pygame.Vector2())
         self.assertEqual(current.carried_fuel, 213)
         current.stones = 1
@@ -217,6 +217,20 @@ class GameplayTests(unittest.TestCase):
         current.wildlife.creatures.append(other)
         current.update(.01, pygame.Vector2(0, 1))
         self.assertEqual(other.chase_until, 0)
+
+    def test_tree_takes_priority_over_closer_branch(self):
+        current = self.round
+        tree = next(current.forest.trees_in(self.search_area))
+        current.player.position.update(tree.base[0] + 50, tree.base[1])
+        branch = Find("branch", (round(current.player.position.x), round(current.player.position.y)))
+        with patch.object(current.landscape, "nearby", return_value=branch):
+            self.assertTrue(current.interact())
+            self.assertIsNotNone(current.pending_tree)
+            self.assertIsNone(current.pending_find)
+            current.player.action = None
+            current.pending_tree = None
+            self.assertTrue(current.secondary(False))
+            self.assertEqual(current.pending_find, branch)
 
     def test_darkness_deepens_at_edges_and_audio_loops_are_trimmed(self):
         scene = self.game.scene

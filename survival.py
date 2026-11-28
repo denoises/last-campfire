@@ -122,7 +122,18 @@ class Round:
             return self.bank_fire()
         if near_fire or self.embers.holding(self.elapsed):
             return self.handle_ember()
-        return self.investigate() or self.handle_ember() or self.cast_decoy()
+        return self.take_branch(40) or self.investigate() or self.handle_ember() or self.cast_decoy()
+
+    def take_branch(self, radius):
+        if self.player.carrying:
+            return False
+        branch = self.landscape.nearby(self.player.position, "branch", radius)
+        if branch is None:
+            return False
+        self.pending_find = branch
+        self.player.cargo = "branch"
+        self.player.start_action("take", pygame.Vector2(branch.position))
+        return True
 
     def release_cached_world(self):
         self.scenery.clear()
@@ -215,19 +226,11 @@ class Round:
             self.carried_resin = False
         else:
             tree = self.forest.nearby_tree(self.player.position)
-            branch = self.landscape.nearby(self.player.position, "branch", 84)
-            position = self.player.position
-            if branch and (tree is None or position.distance_squared_to(branch.position) < position.distance_squared_to(tree.base)):
-                self.pending_find = branch
-                self.player.cargo = "branch"
-                target = branch.position
-            elif tree is not None:
-                self.pending_tree = tree
-                self.player.cargo = "tree"
-                target = tree.base
-            else:
-                return False
-            self.player.start_action("take", pygame.Vector2(target))
+            if tree is None:
+                return self.take_branch(84)
+            self.pending_tree = tree
+            self.player.cargo = "tree"
+            self.player.start_action("take", pygame.Vector2(tree.base))
         return True
 
     def update(self, dt, movement, sprint=False, crouch=False):

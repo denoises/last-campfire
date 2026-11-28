@@ -20,9 +20,7 @@ class Menu:
     START = pygame.Rect(720, 918, 480, 76)
 
     def __init__(self):
-        original = load_image("image/axeman.png", alpha=False)
-        artwork = original.subsurface((28, 4, 896, 504))
-        self.background = pygame.transform.smoothscale(artwork, WORLD_SIZE)
+        self.background = load_image("image/axeman.png", WORLD_SIZE, alpha=False)
         self.body = game_font(37)
         self.button = game_font(44)
 

@@ -23,6 +23,10 @@ class Creature:
     step_in: float = 0
     trapped_until: float = 0
     moving: bool = False
+    chase_until: float = 0
+    rest_until: float = 0
+    facing_left: bool | None = None
+    retreating: bool = False
 
 
 @dataclass(frozen=True)
@@ -37,7 +41,7 @@ class Wildlife:
     def __init__(self, seed):
         self.random = random.Random(seed ^ 70183)
         self.creatures = []
-        self.next_spawn = 18.0
+        self.next_spawn = 32.0
         self.grace = 0.0
         self.lure = None
         self.lure_until = 0.0
@@ -85,7 +89,7 @@ class Wildlife:
         self.snares[:] = [snare for snare in self.snares if elapsed < snare.expires_at]
         self.creatures[:] = [creature for creature in self.creatures if creature.position.distance_squared_to(player) < 1550 ** 2]
         if elapsed >= self.next_spawn:
-            self.next_spawn = elapsed + self.random.uniform(13, 23)
+            self.next_spawn = elapsed + self.random.uniform(22, 32)
             if len(self.creatures) < 3:
                 self.spawn(player, landscape, center)
         safe_radius = 115 + heat * 100
@@ -93,6 +97,8 @@ class Wildlife:
         wards.extend((beacon.position, 130) for beacon in embers.beacons)
         if embers.holding(elapsed):
             wards.append((player, 69))
+        player_safe = any(player.distance_squared_to(anchor) < radius ** 2 for anchor, radius in wards)
+        pursuer = next((animal for animal in self.creatures if elapsed < animal.chase_until), None)
         contact = None
         for creature in self.creatures:
             creature.age += dt
@@ -103,41 +109,72 @@ class Wildlife:
             creature.step_in = max(0, creature.step_in - dt)
             position = creature.position
             distance = position.distance_squared_to(player)
-            ward = next(((anchor, radius) for anchor, radius in wards if position.distance_squared_to(anchor) < radius ** 2), None)
+            margin = 65 if creature.retreating else 25
+            ward = next(((anchor, radius) for anchor, radius in wards
+                         if position.distance_squared_to(anchor) < (radius + margin) ** 2), None)
+            creature.retreating = ward is not None
+            home_distance = player.distance_squared_to(creature.home)
+            keeper = creature.kind == "keeper"
+            scavenger = creature.kind == "scavenger"
+            if creature.chase_until and (elapsed >= creature.chase_until or player_safe or ward
+                                        or (scavenger and not burdened)
+                                        or (keeper and home_distance > 175 ** 2)):
+                creature.chase_until = 0
+                creature.attention = 0
+                creature.focus = None
+                creature.rest_until = elapsed + 5
+                if pursuer is creature:
+                    pursuer = None
             if ward is not None:
                 offset = position - ward[0]
-                target = position + (offset or creature.heading) * 2
-                rate = 218
+                target = pygame.Vector2(ward[0]) + (offset or creature.heading).normalize() * (ward[1] + 76)
+                rate = 150
             else:
-                if creature.kind == "keeper":
-                    hearing = 245 if position.distance_squared_to(creature.home) < 320 ** 2 else 115
+                if keeper:
+                    hearing = 160 if home_distance <= 175 ** 2 else 0
+                elif scavenger:
+                    hearing = 245 if burdened else 0
                 elif crouched:
                     hearing = 95 if moving else 48
                 elif sprinting and moving:
                     hearing = 535
                 else:
-                    hearing = 285 if moving else 147
+                    hearing = 185 if moving else 60
                 if landscape.terrain(player) == THICKET:
                     hearing *= 0.74
-                if creature.kind == "scavenger":
-                    hearing *= 1.3 if burdened else .72
-                if self.lure is not None and elapsed < self.lure_until and position.distance_squared_to(self.lure) < 750 ** 2:
+                if (self.lure is not None and elapsed < self.lure_until
+                        and position.distance_squared_to(self.lure) < 430 ** 2
+                        and (not keeper or creature.home.distance_squared_to(self.lure) < 175 ** 2)):
+                    if pursuer is creature:
+                        pursuer = None
+                    creature.chase_until = 0
+                    creature.rest_until = self.lure_until + 2
                     creature.focus = self.lure
                     creature.attention = 2
-                elif distance < hearing ** 2 and not any(player.distance_squared_to(anchor) < radius ** 2 for anchor, radius in wards):
+                elif creature.chase_until or (pursuer is None and elapsed >= creature.rest_until
+                                              and distance < hearing ** 2 and not player_safe):
+                    if not creature.chase_until:
+                        creature.chase_until = elapsed + (3 if keeper else 4)
+                        pursuer = creature
                     creature.focus = player.copy()
-                    creature.attention = 4.6 if creature.kind == "stalker" else 3.2
+                    creature.attention = creature.chase_until - elapsed
                 if creature.attention and creature.focus is not None:
                     target = creature.focus
                     rate = {"scavenger": 216, "stalker": 177, "keeper": 153}[creature.kind]
                 else:
                     orbit = creature.age * .21
-                    radius = 135 if creature.kind == "keeper" else 270
+                    radius = 85 if keeper else 180
                     target = creature.home + pygame.Vector2(math.cos(orbit), math.sin(orbit)) * radius
+                    for anchor, limit in wards:
+                        if target.distance_squared_to(anchor) < (limit + 75) ** 2:
+                            away = position - anchor
+                            target = pygame.Vector2(anchor) + (away or creature.heading).normalize() * (limit + 80)
                     rate = 69
             offset = target - position
             if offset.length_squared() > 16:
                 creature.heading = offset.normalize()
+                if abs(creature.heading.x) > .36 or creature.facing_left is None:
+                    creature.facing_left = creature.heading.x < 0
                 creature.moving = True
                 creature.position += creature.heading * min(offset.length(), rate * min(dt, .1))
                 if creature.step_in == 0:
@@ -151,10 +188,10 @@ class Wildlife:
                 creature.attention = 0
                 creature.focus = None
                 continue
-            if ward is None and not self.grace and creature.position.distance_squared_to(player) < 45 ** 2:
-                if any(player.distance_squared_to(anchor) < radius ** 2 for anchor, radius in wards):
-                    continue
+            if creature.chase_until and not self.grace and creature.position.distance_squared_to(player) < 45 ** 2:
                 self.grace = 3.4
+                creature.chase_until = 0
+                creature.rest_until = elapsed + 5
                 creature.attention = 0
                 creature.focus = None
                 creature.position += (creature.position - player or creature.heading).normalize() * 70
@@ -196,7 +233,8 @@ class Wildlife:
     def draw_creature(self, creature, screen, area):
         x, y = Landscape.screen_point(creature.position, area)
         frame = int(creature.age * (11 if creature.attention else 7)) % 4 if creature.moving else 0
-        sprite = self.sprites[creature.kind][frame][int(creature.heading.x < 0)]
+        facing_left = creature.heading.x < 0 if creature.facing_left is None else creature.facing_left
+        sprite = self.sprites[creature.kind][frame][int(facing_left)]
         opacity = min(255, round(creature.age * 155))
         sprite.set_alpha(opacity)
         screen.blit(sprite, (x - sprite.get_width() // 2, y - 51), special_flags=pygame.BLEND_ALPHA_SDL2)

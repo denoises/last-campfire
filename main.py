@@ -238,9 +238,19 @@ class Game:
         draw_text(self.scene, self.font, format_time(self.round.elapsed), (895, 17), center=True, max_width=94)
 
         if self.state == "paused":
-            pygame.draw.rect(self.scene, (32, 23, 19), (320, 212, 320, 105), border_radius=8)
-            draw_text(self.scene, self.font, "Пауза", (480, 237), center=True)
-            draw_text(self.scene, self.small, "P: продолжить    Esc: в меню", (480, 276), center=True)
+            pygame.draw.rect(self.scene, (32, 23, 19), (131, 117, 698, 290), border_radius=10)
+            draw_text(self.scene, self.font, "Пауза", (480, 131), center=True)
+            lines = (
+                "Пробел — подобрать ёлку или ветку, подбросить дрова у огня.",
+                "Q — бросить ветку или камень и отвлечь зверя.",
+                "G — оставить дрова у костра или поставить силок из ветки в лесу.",
+                "Следопыт идёт на шум. Крадись на Ctrl.",
+                "Падальщик замечает добычу. Пустые руки его не интересуют.",
+                "Страж держится у каменного знака. Обойди его стороной.",
+                "P — продолжить    Esc — в меню",
+            )
+            for index, line in enumerate(lines):
+                draw_text(self.scene, self.small, line, (480, 174 + index * 30), center=True, max_width=642)
 
     @staticmethod
     def viewport(window):

@@ -14,6 +14,7 @@ import load_image
 from build_windows import create_pages
 from final_screen import Scores
 from forest_rules import BOG, OPEN, STONES, THICKET, TRAIL
+from fps_display import FpsDisplay
 from load_image import RENDER_SIZE
 from main import Game, Round
 from map_generate import CHUNK_PIXELS
@@ -225,6 +226,15 @@ class GameplayTests(unittest.TestCase):
         self.assertEqual(game.frame_limit, 120)
         game.handle_event(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_F8))
         self.assertEqual(game.frame_limit, 60)
+
+    def test_fps_uses_presented_frames_instead_of_the_limit(self):
+        badge = FpsDisplay()
+        badge.reset(10)
+        for frame in range(1, 29):
+            badge.frame_presented(10 + frame / 56)
+        self.assertEqual(badge.fps, 56)
+        badge.reset(20)
+        self.assertIsNone(badge.fps)
 
     def test_banked_coals_and_emergency_rekindling(self):
         current = self.round

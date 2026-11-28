@@ -2,6 +2,7 @@ from collections import OrderedDict
 
 import pygame
 
+from native_scene import NativeScenePlanner
 
 PATCH_SIZE = 64
 
@@ -55,6 +56,7 @@ class SceneryCache:
 
     def __init__(self):
         self.chunks = OrderedDict()
+        self.planner = NativeScenePlanner.create()
 
     def clear(self):
         self.chunks.clear()
@@ -76,20 +78,27 @@ class SceneryCache:
 
     def draw(self, screen, ground, scenery, operations, dirty):
         bounds = screen.get_clip()
-        patches = repair_areas(dirty, bounds) if scenery is not None else ()
-        area = sum(rect.w * rect.h for rect in patches)
-        if scenery is None or area > bounds.w * bounds.h * .44:
-            screen.blits(ground, doreturn=False)
-            screen.blits(operations, doreturn=False)
+        items = ground + operations
+        if scenery is None:
+            screen.blits(items, doreturn=False)
+            return
+        plan = self.planner.arrange(dirty, bounds, items) if self.planner else None
+        if plan is None:
+            patches = repair_areas(dirty, bounds)
+            area = sum(rect.w * rect.h for rect in patches)
+            if area > bounds.w * bounds.h * .44:
+                plan = False
+            else:
+                plan = ((patch, [item for item in items if patch.colliderect(item[1])]) for patch in patches)
+
+        if plan is False:
+            screen.blits(items, doreturn=False)
             return
 
         screen.blits(scenery, doreturn=False)
-        if not patches:
-            return
         try:
-            for patch in patches:
+            for patch, blits in plan:
                 screen.set_clip(patch)
-                screen.blits((item for item in ground if patch.colliderect(item[1])), doreturn=False)
-                screen.blits((item for item in operations if patch.colliderect(item[1])), doreturn=False)
+                screen.blits(blits, doreturn=False)
         finally:
             screen.set_clip(bounds)

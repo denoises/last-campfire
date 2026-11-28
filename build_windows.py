@@ -105,8 +105,7 @@ def main():
         ]
         for source, target in extras.items():
             options.extend(("--add-data", f"{source}:{target}"))
-        lighting = build_lighting(working / "native")
-        if lighting:
+        for lighting in build_lighting(working / "native"):
             options.extend(("--add-binary", f"{lighting}:native"))
         run([*options, str(ROOT / "main.py")])
 

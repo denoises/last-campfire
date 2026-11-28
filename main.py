@@ -5,6 +5,7 @@ import pygame
 from audio import sound
 from final_screen import Final, Scores
 from fire import Fire
+from fps_display import FpsDisplay
 from load_image import RENDER_SIZE, ROOT, WORLD_SIZE, atlas_page, load_image, visible_animation_frame
 from start_screen_and_cursor import Menu, draw_text, game_font
 from survival import Round, foreground_canopy
@@ -33,6 +34,7 @@ class Game:
         self.scene = pygame.Surface(RENDER_SIZE).convert()
         self.scaled_screen = None
         self.clock = pygame.time.Clock()
+        self.fps_display = FpsDisplay()
         self.font = game_font(20)
         self.small = game_font(15)
         self.final = Final()
@@ -81,6 +83,8 @@ class Game:
         self.state = state
         self.dirty = True
         self.secondary_pressed = None
+        if state == "playing" and previous != "playing":
+            self.fps_display.reset()
         if state in ("menu", "final") and self.round:
             self.round.release_cached_world()
         if self.action_channel and state != "playing":
@@ -119,6 +123,8 @@ class Game:
         if self.round:
             self.round.release_cached_world()
         self.round = Round(self.fire)
+        if self.state == "playing":
+            self.fps_display.reset()
         self.change_state("playing")
 
     def finish_round(self):
@@ -192,6 +198,7 @@ class Game:
 
         if key == pygame.K_F8:
             self.frame_limit = FRAME_LIMITS[self.frame_limit]
+            self.fps_display.reset()
         elif key == pygame.K_ESCAPE:
             self.change_state("menu")
         elif self.state == "menu":
@@ -249,6 +256,7 @@ class Game:
         )
         pygame.draw.rect(scene, (32, 23, 19), (845, 14, 100, 32), border_radius=5)
         draw_text(scene, self.font, format_time(self.round.elapsed), (895, 17), center=True, max_width=94)
+        self.fps_display.draw(scene)
 
         if self.state == "paused":
             pygame.draw.rect(scene, (32, 23, 19), (131, 117, 698, 290), border_radius=10)
@@ -321,6 +329,8 @@ class Game:
                     self.present()
                 else:
                     self.present_round()
+                    if self.state == "playing":
+                        self.fps_display.frame_presented()
                 self.dirty = False
 
 

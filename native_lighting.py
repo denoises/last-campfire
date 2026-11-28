@@ -9,6 +9,7 @@ from load_image import ROOT
 
 TARGET_MASKS = (0x00FF0000, 0x0000FF00, 0x000000FF, 0)
 ALPHA_MASKS = (*TARGET_MASKS[:3], 0xFF000000)
+PF_AVX2_INSTRUCTIONS_AVAILABLE = 40
 
 
 def apply_kernel(kernel, screen, mask):
@@ -44,14 +45,28 @@ def verify_kernel(kernel):
     return pygame.image.tobytes(screen, "RGB") == pygame.image.tobytes(expected, "RGB")
 
 
+@lru_cache(maxsize=3)
+def load_library(name="axeman_lighting"):
+    if sys.platform != "win32" or sys.maxsize <= 2**32:
+        return None
+    try:
+        return ctypes.CDLL(str(ROOT / "native" / f"{name}.dll"))
+    except OSError:
+        return None
+
+
 @lru_cache(maxsize=1)
 def load_kernel():
     if sys.platform != "win32" or sys.maxsize <= 2**32:
         return None
-    try:
-        kernel = ctypes.CDLL(str(ROOT / "native" / "axeman_lighting.dll")).axeman_shade
-    except (OSError, AttributeError):
-        return None
-    kernel.argtypes = (ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint)
-    kernel.restype = None
-    return kernel if verify_kernel(kernel) else None
+    supports_avx2 = ctypes.windll.kernel32.IsProcessorFeaturePresent(PF_AVX2_INSTRUCTIONS_AVAILABLE)
+    names = ("axeman_lighting_avx2", "axeman_lighting") if supports_avx2 else ("axeman_lighting",)
+    for name in names:
+        library = load_library(name)
+        kernel = getattr(library, "axeman_shade", None)
+        if kernel is not None:
+            kernel.argtypes = (ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint)
+            kernel.restype = None
+            if verify_kernel(kernel):
+                return kernel
+    return None

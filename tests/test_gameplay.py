@@ -218,6 +218,25 @@ class GameplayTests(unittest.TestCase):
         current.update(.10, pygame.Vector2())
         self.assertTrue(current.over)
 
+    def test_two_buttons_with_keyboard_or_mouse(self):
+        game = self.game
+        game.start_round()
+        current = game.round
+        current.player.position = self.near_fire.copy()
+        with patch.object(pygame.time, "get_ticks", side_effect=(100, 190)):
+            game.handle_event(pygame.event.Event(pygame.KEYDOWN, key=0, scancode=pygame.KSCAN_E))
+            game.handle_event(pygame.event.Event(pygame.KEYUP, key=0, scancode=pygame.KSCAN_E))
+        self.assertTrue(current.embers.holding(current.elapsed))
+        with patch.object(pygame.time, "get_ticks", side_effect=(250, 800)):
+            game.handle_event(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=3))
+            game.handle_event(pygame.event.Event(pygame.MOUSEBUTTONUP, button=3))
+        self.assertTrue(current.camp.banked)
+        current.player.carrying = True
+        current.carried_fuel = 120
+        current.heat = 500
+        game.handle_event(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1))
+        self.assertEqual(current.heat, 620)
+
     def test_reserve_drying_and_resin_flare(self):
         current = self.round
         current.player.position = self.near_fire.copy()

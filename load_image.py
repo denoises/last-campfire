@@ -46,3 +46,13 @@ def animation_frame(group, direction, slot, size, source):
         return load_image(source, size)
     width, height = size
     return atlas.subsurface((index * width, 0, width, height))
+
+
+def visible_frame(image):
+    bounds = image.get_bounding_rect()
+    return image.subsurface(bounds), bounds.topleft
+
+
+@lru_cache(maxsize=64)
+def visible_animation_frame(group, direction, slot, size, source):
+    return visible_frame(animation_frame(group, direction, slot, size, source))

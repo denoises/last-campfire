@@ -19,6 +19,7 @@ class Camp:
     RESERVE_LIMIT = 3
     REKINDLE_HEAT = 365
     OUTAGE_SECONDS = 15
+    STOCK_OFFSET = (61, 33)
 
     def __init__(self):
         self.reserve = []
@@ -62,7 +63,7 @@ class Camp:
     def draw(self, screen, area, center):
         if not self.reserve or not area.collidepoint(center):
             return
-        x, y = Landscape.screen_point((center[0] + 61, center[1] + 33), area)
+        x, y = Landscape.screen_point(pygame.Vector2(center) + self.STOCK_OFFSET, area)
         for index, wood in enumerate(self.reserve):
             logs = sprite("logs", opacity=155 if wood.damp else 255)
             draw_prop(screen, logs, (x + index * 7, y + index * 6), grounded=True)

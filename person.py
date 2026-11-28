@@ -1,6 +1,6 @@
 import pygame
 
-from load_image import LOW_RES, RENDER_DIVISOR, animation_frame
+from load_image import LOW_RES, RENDER_DIVISOR, visible_animation_frame
 from props import draw_prop, sprite
 
 
@@ -85,9 +85,10 @@ class Person:
             filename = f"{prefix}{frame:04d}.png"
 
         source = LOW_RES / folder / direction / filename
-        image = animation_frame(folder, direction, slot, self.SPRITE_PIXELS, source)
+        image, (x, y) = visible_animation_frame(folder, direction, slot, self.SPRITE_PIXELS, source)
         rect = self.rect
-        screen.blit(image, ((rect.x - origin[0]) // RENDER_DIVISOR, (rect.y - origin[1]) // RENDER_DIVISOR))
+        screen.blit(image, ((rect.x - origin[0]) // RENDER_DIVISOR + x,
+                            (rect.y - origin[1]) // RENDER_DIVISOR + y))
         if self.cargo != "tree" and (self.carrying or self.action == "take" and self.action_time >= .12):
             if self.action != "throw" or self.action_time < .12:
                 self.draw_bundle(screen, origin)

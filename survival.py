@@ -105,6 +105,22 @@ class Round:
         self.carried_damp = False
         self.carried_resin = False
 
+    def secondary(self, held):
+        if self.player.action:
+            return False
+        position = self.player.position
+        near_fire = self.fire.can_refuel(position)
+        if held:
+            if self.player.carrying:
+                return self.tend_supply()
+            stock = pygame.Vector2(self.fire.CENTER) + self.camp.STOCK_OFFSET
+            if near_fire and self.camp.reserve and position.distance_squared_to(stock) <= 64 ** 2:
+                return self.tend_supply()
+            return self.bank_fire()
+        if near_fire or self.embers.holding(self.elapsed):
+            return self.handle_ember()
+        return self.investigate() or self.handle_ember() or self.cast_decoy()
+
     def release_cached_world(self):
         self.board.chunk.cache_clear()
         self.forest.chunk.cache_clear()
@@ -304,7 +320,9 @@ class Round:
             image = tree.image
             if depth > player_center.y and tree.rect.colliderect(body):
                 image = foreground_canopy(image)
-            destination = ((tree.rect.x - area.x) // RENDER_DIVISOR, (tree.rect.y - area.y) // RENDER_DIVISOR)
+            x, y = tree.draw_offset
+            destination = ((tree.rect.x - area.x) // RENDER_DIVISOR + x,
+                           (tree.rect.y - area.y) // RENDER_DIVISOR + y)
             layers.append((depth, image, destination))
             if tree.resin and player_center.distance_squared_to(tree.base) <= 380 ** 2:
                 x, y = Landscape.screen_point(tree.base, area)

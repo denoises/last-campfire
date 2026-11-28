@@ -1,6 +1,6 @@
 import pygame
 
-from load_image import LOW_RES, RENDER_DIVISOR, animation_frame
+from load_image import LOW_RES, RENDER_DIVISOR, animation_frame, visible_frame
 
 
 class Fire:
@@ -22,6 +22,9 @@ class Fire:
         self.banked_frames = tuple(frame.copy() for frame in self.frames[::5])
         for frame in self.banked_frames:
             frame.fill((117, 104, 94, 242), special_flags=pygame.BLEND_RGBA_MULT)
+        self.frames = tuple(map(visible_frame, self.frames))
+        self.banked_frames = tuple(map(visible_frame, self.banked_frames))
+        self.cold = visible_frame(self.cold)
         self.glows = []
         for level in range(1, 9):
             light = bytearray()
@@ -53,7 +56,9 @@ class Fire:
             image = self.banked_frames[int(elapsed * 9) % len(self.banked_frames)]
         else:
             image = self.frames[frame]
-        screen.blit(image, ((self.RECT.x - origin[0]) // RENDER_DIVISOR, (self.RECT.y - origin[1]) // RENDER_DIVISOR))
+        surface, (x, y) = image
+        screen.blit(surface, ((self.RECT.x - origin[0]) // RENDER_DIVISOR + x,
+                              (self.RECT.y - origin[1]) // RENDER_DIVISOR + y))
 
     def draw_glow(self, screen, origin, heat_fraction):
         level = min(8, round(heat_fraction * 8))

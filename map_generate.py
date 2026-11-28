@@ -7,7 +7,7 @@ import pygame
 
 from fire import Fire
 from forest_rules import BOG, STONES, THICKET, TRAIL
-from load_image import LOW_RES, RENDER_DIVISOR, cache_owner_method, load_image
+from load_image import LOW_RES, RENDER_DIVISOR, cache_owner_method, load_image, visible_frame
 from props import draw_prop, sprite
 
 
@@ -133,6 +133,7 @@ class Tree:
     base: tuple[int, int]
     fuel: int
     resin: bool
+    draw_offset: tuple[int, int] = (0, 0)
 
 
 class Forest:
@@ -153,7 +154,9 @@ class Forest:
             for width, fuel in ((210, 140), (235, 180), (260, 225)):
                 image = load_image(LOW_RES / "tree" / f"el{i:04d}.png", (width // RENDER_DIVISOR, round(width * 1.3) // RENDER_DIVISOR))
                 visible = image.get_bounding_rect(min_alpha=30)
-                variants.append((image, visible.centerx * RENDER_DIVISOR, visible.bottom * RENDER_DIVISOR, fuel))
+                cropped, offset = visible_frame(image)
+                variants.append((cropped, offset, image.get_size(), visible.centerx * RENDER_DIVISOR,
+                                 visible.bottom * RENDER_DIVISOR, fuel))
         return variants
 
     def make_chunk(self, cx, cy):
@@ -170,10 +173,11 @@ class Forest:
                 fire_x, fire_y = Fire.CENTER
                 if (base[0] - fire_x) ** 2 + (base[1] - fire_y) ** 2 < 265 ** 2:
                     continue
-                image, anchor_x, anchor_y, fuel = rng.choice(self.variants)
-                rect = pygame.Rect(base[0] - anchor_x, base[1] - anchor_y, image.get_width() * RENDER_DIVISOR, image.get_height() * RENDER_DIVISOR)
+                image, offset, size, anchor_x, anchor_y, fuel = rng.choice(self.variants)
+                rect = pygame.Rect(base[0] - anchor_x, base[1] - anchor_y,
+                                   size[0] * RENDER_DIVISOR, size[1] * RENDER_DIVISOR)
                 resin = hash((self.seed, base[0], base[1], 73)) % 14 == 0
-                trees.append(Tree(image, rect, base, fuel, resin))
+                trees.append(Tree(image, rect, base, fuel, resin, offset))
         return trees
 
     def trees_in(self, area, *, canopy=False):

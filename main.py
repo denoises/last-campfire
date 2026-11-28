@@ -5,7 +5,7 @@ import pygame
 from audio import sound
 from final_screen import Final, Scores
 from fire import Fire
-from load_image import RENDER_SIZE, ROOT, WORLD_SIZE, atlas_page, load_image
+from load_image import RENDER_SIZE, ROOT, WORLD_SIZE, atlas_page, load_image, visible_animation_frame
 from start_screen_and_cursor import Menu, draw_text, game_font
 from survival import Round, foreground_canopy
 from timer import format_time
@@ -18,11 +18,8 @@ ACTION_KEYS = {
     pygame.KSCAN_R: pygame.K_r,
     pygame.KSCAN_P: pygame.K_p,
     pygame.KSCAN_E: pygame.K_e,
-    pygame.KSCAN_F: pygame.K_f,
-    pygame.KSCAN_Q: pygame.K_q,
-    pygame.KSCAN_B: pygame.K_b,
-    pygame.KSCAN_G: pygame.K_g,
 }
+SECONDARY_HOLD_MS = 425
 
 
 class Game:
@@ -63,6 +60,7 @@ class Game:
         self.dirty = True
         self.frame_limit = 60
         self.pressed_scans = set()
+        self.secondary_pressed = None
         try:
             self.nickname = (ROOT / "nickname.txt").read_text(encoding="utf-8-sig").strip()[:24]
         except (OSError, UnicodeError):
@@ -81,6 +79,7 @@ class Game:
         previous = self.state
         self.state = state
         self.dirty = True
+        self.secondary_pressed = None
         if state in ("menu", "final") and self.round:
             self.round.release_cached_world()
         if self.action_channel and state != "playing":
@@ -132,6 +131,22 @@ class Game:
             self.save_failed = True
         self.change_state("final")
 
+    def primary_action(self):
+        effect = self.throw_sound if self.round.player.carrying else self.action_sound
+        if self.round.interact() and self.action_channel and effect:
+            self.action_channel.play(effect)
+
+    def secondary_action(self, control, pressed):
+        if pressed:
+            if self.secondary_pressed is None:
+                self.secondary_pressed = (control, pygame.time.get_ticks())
+        elif self.secondary_pressed and self.secondary_pressed[0] == control:
+            _, started = self.secondary_pressed
+            self.secondary_pressed = None
+            held = pygame.time.get_ticks() - started >= SECONDARY_HOLD_MS
+            if self.round.secondary(held) and self.action_channel and self.action_sound:
+                self.action_channel.play(self.action_sound)
+
     def handle_event(self, event):
         if event.type in (pygame.WINDOWEXPOSED, pygame.WINDOWRESIZED, pygame.VIDEORESIZE):
             self.dirty = True
@@ -146,6 +161,17 @@ class Game:
             self.pressed_scans.discard(scan)
         elif event.type == pygame.KEYDOWN and scan is not None:
             self.pressed_scans.add(scan)
+
+        if self.state == "playing":
+            if event.type in (pygame.KEYDOWN, pygame.KEYUP) and ACTION_KEYS.get(scan, event.key) == pygame.K_e:
+                self.secondary_action("key", event.type == pygame.KEYDOWN)
+                return
+            if event.type in (pygame.MOUSEBUTTONDOWN, pygame.MOUSEBUTTONUP) and event.button == 3:
+                self.secondary_action("mouse", event.type == pygame.MOUSEBUTTONDOWN)
+                return
+            if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                self.primary_action()
+                return
 
         if self.state == "menu" and event.type == pygame.TEXTINPUT:
             remaining = 24 - len(self.nickname)
@@ -181,22 +207,7 @@ class Game:
             elif self.state == "paused":
                 self.change_state("playing")
         elif key == pygame.K_SPACE and self.state == "playing":
-            effect = self.throw_sound if self.round.player.carrying else self.action_sound
-            if self.round.interact() and self.action_channel and effect:
-                self.action_channel.play(effect)
-        elif key == pygame.K_e and self.state == "playing":
-            if self.round.handle_ember() and self.action_channel and self.action_sound:
-                self.action_channel.play(self.action_sound)
-        elif key == pygame.K_f and self.state == "playing":
-            if self.round.investigate() and self.action_channel and self.action_sound:
-                self.action_channel.play(self.action_sound)
-        elif key == pygame.K_q and self.state == "playing":
-            if self.round.cast_decoy() and self.action_channel and self.action_sound:
-                self.action_channel.play(self.action_sound)
-        elif key in (pygame.K_b, pygame.K_g) and self.state == "playing":
-            changed = self.round.bank_fire() if key == pygame.K_b else self.round.tend_supply()
-            if changed and self.action_channel and self.action_sound:
-                self.action_channel.play(self.action_sound)
+            self.primary_action()
 
     def update(self, dt):
         keys = pygame.key.get_pressed()
@@ -222,35 +233,36 @@ class Game:
         if self.round.over:
             self.finish_round()
 
-    def draw_round(self):
-        self.round.draw(self.scene)
-        self.light.draw(self.scene, self.round.visible_light)
+    def draw_round(self, target=None):
+        scene = self.scene if target is None else target
+        self.round.draw(scene)
+        self.light.draw(scene, self.round.visible_light)
         view = self.round.view
         origin = view.topleft
-        self.fire.draw_glow(self.scene, origin, self.round.visible_light if self.round.heat > 0 else 0)
-        self.round.embers.draw(self.scene, origin, self.round.player.position, self.round.elapsed)
-        self.round.wind.draw(self.scene, origin, self.fire.CENTER, self.round.elapsed, self.round.scene_light)
-        self.round.landscape.draw_echoes(self.scene, view, self.round.elapsed)
+        self.fire.draw_glow(scene, origin, self.round.visible_light if self.round.heat > 0 else 0)
+        self.round.embers.draw(scene, origin, self.round.player.position, self.round.elapsed)
+        self.round.wind.draw(scene, origin, self.fire.CENTER, self.round.elapsed, self.round.scene_light)
+        self.round.landscape.draw_echoes(scene, view, self.round.elapsed)
         self.round.wildlife.draw_listening(
-            self.scene, view, self.round.player.position, self.round.landscape, self.round.elapsed, self.round.listening,
+            scene, view, self.round.player.position, self.round.landscape, self.round.elapsed, self.round.listening,
         )
-        pygame.draw.rect(self.scene, (32, 23, 19), (845, 14, 100, 32), border_radius=5)
-        draw_text(self.scene, self.font, format_time(self.round.elapsed), (895, 17), center=True, max_width=94)
+        pygame.draw.rect(scene, (32, 23, 19), (845, 14, 100, 32), border_radius=5)
+        draw_text(scene, self.font, format_time(self.round.elapsed), (895, 17), center=True, max_width=94)
 
         if self.state == "paused":
-            pygame.draw.rect(self.scene, (32, 23, 19), (131, 117, 698, 290), border_radius=10)
-            draw_text(self.scene, self.font, "Пауза", (480, 131), center=True)
+            pygame.draw.rect(scene, (32, 23, 19), (131, 117, 698, 290), border_radius=10)
+            draw_text(scene, self.font, "Пауза", (480, 131), center=True)
             lines = (
-                "Пробел — подобрать ёлку или ветку, подбросить дрова у огня.",
-                "Q — бросить ветку или камень и отвлечь зверя.",
-                "G — оставить дрова у костра или поставить силок из ветки в лесу.",
+                "Пробел / ЛКМ — подобрать ёлку или ветку, подбросить дрова.",
+                "E / ПКМ — угольки, осмотр знаков, камни и приманки.",
+                "Удерживай E / ПКМ — запас дров, силок или приглушение огня.",
                 "Следопыт идёт на шум. Крадись на Ctrl.",
                 "Падальщик замечает добычу. Пустые руки его не интересуют.",
                 "Страж держится у каменного знака. Обойди его стороной.",
                 "P — продолжить    Esc — в меню",
             )
             for index, line in enumerate(lines):
-                draw_text(self.scene, self.small, line, (480, 174 + index * 30), center=True, max_width=642)
+                draw_text(scene, self.small, line, (480, 174 + index * 30), center=True, max_width=642)
 
     @staticmethod
     def viewport(window):
@@ -276,6 +288,15 @@ class Game:
         self.window.blit(frame, viewport)
         pygame.display.flip()
 
+    def present_round(self):
+        window = pygame.display.get_surface()
+        if window.get_size() == RENDER_SIZE and window.get_masks() == self.scene.get_masks():
+            self.draw_round(window)
+            pygame.display.flip()
+        else:
+            self.draw_round()
+            self.present()
+
     def run(self):
         while True:
             dt = self.clock.tick(self.frame_limit if self.state == 'playing' else 24) / 1000
@@ -293,11 +314,12 @@ class Game:
             if self.dirty:
                 if self.state == "menu":
                     self.menu.draw(self.screen, self.nickname)
+                    self.present()
                 elif self.state == "final":
                     self.final.draw(self.screen, self.round.elapsed, self.results, self.save_failed)
+                    self.present()
                 else:
-                    self.draw_round()
-                self.present()
+                    self.present_round()
                 self.dirty = False
 
 
@@ -309,6 +331,7 @@ def main():
     finally:
         load_image.cache_clear()
         atlas_page.cache_clear()
+        visible_animation_frame.cache_clear()
         foreground_canopy.cache_clear()
         pygame.quit()
 

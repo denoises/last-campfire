@@ -200,6 +200,24 @@ class GameplayTests(unittest.TestCase):
         current.update(.04, pygame.Vector2())
         self.assertEqual(enemy.focus, current.wildlife.lure)
 
+    def test_first_stalker_notices_walking_before_the_fire_expires(self):
+        current = self.round
+        current.wildlife.next_spawn = 8
+        current.player.position.update(1385, 635)
+        current.elapsed = 8
+        current.update(.01, pygame.Vector2(0, 1))
+        stalker = current.wildlife.creatures[0]
+        self.assertEqual(stalker.kind, "stalker")
+        self.assertLess(stalker.position.distance_to(current.player.position), 360)
+        stalker.position = current.player.position + (235, 0)
+        current.update(.01, pygame.Vector2(0, 1))
+        self.assertGreater(stalker.chase_until, current.elapsed)
+        other = Creature("scavenger", stalker.position.copy(), stalker.home.copy(), pygame.Vector2(-1, 0))
+        current.player.carrying = True
+        current.wildlife.creatures.append(other)
+        current.update(.01, pygame.Vector2(0, 1))
+        self.assertEqual(other.chase_until, 0)
+
     def test_darkness_deepens_at_edges_and_audio_loops_are_trimmed(self):
         scene = self.game.scene
         scene.fill((190, 190, 190))

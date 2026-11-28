@@ -48,7 +48,8 @@ class Wildlife:
     def __init__(self, seed):
         self.random = random.Random(seed ^ 70183)
         self.creatures = []
-        self.next_spawn = 32.0
+        self.next_spawn = 8.0
+        self.first_encounter = True
         self.grace = 0.0
         self.lure = None
         self.lure_until = 0.0
@@ -76,10 +77,12 @@ class Wildlife:
         return True
 
     def spawn(self, player, landscape, center):
-        kind = self.random.choice(self.KINDS)
+        kind = "stalker" if self.first_encounter else self.random.choice(self.KINDS)
         angle = self.random.uniform(0, math.tau)
-        distance = self.random.randint(565, 770)
-        offset = pygame.Vector2(math.cos(angle), math.sin(angle)) * distance
+        distance = self.random.randint(285, 355)
+        outward = player - center
+        heading = outward.normalize().rotate(self.random.uniform(-65, 65)) if outward.length_squared() > 120 ** 2 else pygame.Vector2(math.cos(angle), math.sin(angle))
+        offset = heading * distance
         anchor = player + offset
         if kind == "keeper":
             cairn = landscape.nearby(anchor, "cairn", 280)
@@ -87,19 +90,22 @@ class Wildlife:
                 kind = "stalker"
             else:
                 anchor = pygame.Vector2(cairn.position) + (105, 45)
-        if anchor.distance_squared_to(center) < 355 ** 2:
-            return
+        if anchor.distance_squared_to(center) < 275 ** 2:
+            return False
         self.creatures.append(Creature(kind, anchor, anchor.copy(), -offset.normalize()))
+        self.first_encounter = False
+        return True
 
     def update(self, dt, elapsed, player, landscape, center, heat, embers, *, moving, sprinting, crouched, burdened):
         self.grace = max(0, self.grace - dt)
         self.snares[:] = [snare for snare in self.snares if elapsed < snare.expires_at]
         self.creatures[:] = [creature for creature in self.creatures if creature.position.distance_squared_to(player) < 1550 ** 2]
         if elapsed >= self.next_spawn:
-            self.next_spawn = elapsed + self.random.uniform(22, 32)
-            if len(self.creatures) < 3:
-                self.spawn(player, landscape, center)
-        safe_radius = 115 + heat * 100
+            if len(self.creatures) < 3 and not self.spawn(player, landscape, center):
+                self.next_spawn = elapsed + 3
+            else:
+                self.next_spawn = elapsed + self.random.uniform(13, 21)
+        safe_radius = 105 + heat * 85
         wards = [(center, safe_radius)] if heat > 0 else []
         wards.extend((beacon.position, 130) for beacon in embers.beacons)
         if embers.holding(elapsed):
@@ -129,7 +135,7 @@ class Wildlife:
                 creature.chase_until = 0
                 creature.attention = 0
                 creature.focus = None
-                creature.rest_until = elapsed + 5
+                creature.rest_until = elapsed + 3.5
                 if pursuer is creature:
                     pursuer = None
             if ward is not None:
@@ -138,17 +144,17 @@ class Wildlife:
                 rate = 150
             else:
                 if keeper:
-                    hearing = 160 if home_distance <= 175 ** 2 else 0
+                    hearing = 195 if home_distance <= 175 ** 2 else 0
                 elif scavenger:
-                    hearing = 245 if burdened else 0
+                    hearing = 365 if burdened else 0
                 elif crouched:
                     hearing = 95 if moving else 48
                 elif sprinting and moving:
                     hearing = 535
                 else:
-                    hearing = 185 if moving else 60
+                    hearing = 345 if moving else 125
                 if landscape.terrain(player) == THICKET:
-                    hearing *= 0.74
+                    hearing *= 0.86
                 if (self.lure is not None and elapsed < self.lure_until
                         and position.distance_squared_to(self.lure) < 430 ** 2
                         and (not keeper or creature.home.distance_squared_to(self.lure) < 175 ** 2)):
@@ -161,13 +167,13 @@ class Wildlife:
                 elif creature.chase_until or (pursuer is None and elapsed >= creature.rest_until
                                               and distance < hearing ** 2 and not player_safe):
                     if not creature.chase_until:
-                        creature.chase_until = elapsed + (3 if keeper else 4)
+                        creature.chase_until = elapsed + (4 if keeper else 6)
                         pursuer = creature
                     creature.focus = player.copy()
                     creature.attention = creature.chase_until - elapsed
                 if creature.attention and creature.focus is not None:
                     target = creature.focus
-                    rate = {"scavenger": 216, "stalker": 177, "keeper": 153}[creature.kind]
+                    rate = {"scavenger": 285, "stalker": 260, "keeper": 205}[creature.kind]
                 else:
                     orbit = creature.age * .21
                     radius = 85 if keeper else 180

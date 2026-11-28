@@ -11,8 +11,6 @@ python -m pip install -r requirements.txt
 python main.py
 ```
 
-Файл `main.exe` относится к старой версии игры. Обновлённая версия запускается через `main.py`.
-
 ## Управление
 
 | Клавиши | Действие |
